@@ -6,17 +6,21 @@ import {
 	ogImageForId,
 } from '../lib/structured-data.mjs';
 
-const id = Astro.locals.starlightRoute?.id ?? '';
+const route = Astro.locals.starlightRoute;
+const { id } = route;
 const isHome = id === 'index' || id === '';
-const is404 = id === '404';
 const listingDescription = listingDescriptionForId(id);
 const og = ogImageForId(id);
 const jsonLd = isHome ? homeStructuredData() : null;
+
+if (listingDescription) {
+	route.head = route.head.filter(
+		({ attrs }) => attrs?.name !== 'description' && attrs?.property !== 'og:description',
+	);
+}
 ---
 
 <Default><slot /></Default>
-{isHome && <meta property="og:type" content="website" />}
-{is404 && <meta name="robots" content="noindex" />}
 {
 	listingDescription && (
 		<>
@@ -31,7 +35,6 @@ const jsonLd = isHome ? homeStructuredData() : null;
 <meta property="og:image:height" content={String(og.height)} />
 <meta name="twitter:image" content={og.url} />
 <meta name="twitter:image:alt" content={og.alt} />
-<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 {
 	jsonLd && (

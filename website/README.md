@@ -13,7 +13,7 @@ With no published post, the articles plugin is off — no header link, RSS, or
 cd website
 npm ci
 npm run dev      # sync docs/ + local preview
-npm run build    # sync docs/ + production build → dist/
+npm run build    # sync docs/ + production build → dist/, then check head tags
 npm run preview  # serve dist/
 ```
 
@@ -24,6 +24,8 @@ npm run preview  # serve dist/
 | `src/content/docs/index.mdx` | Landing (Starlight splash) |
 | `src/content/docs/articles/` | Articles (`title` + `date` frontmatter) → `/articles/` (all posts). Homepage shows the latest 6. |
 | `scripts/sync-docs.mjs` | Copies `../docs/*.md` → `src/content/docs/` with frontmatter |
+| `scripts/check-head-tags.mjs` | Fails the build when a page in `dist/` has a missing, empty or duplicate SEO tag |
+| `src/components/Head.astro` | Per-page share image, article listing descriptions, homepage structured data |
 | `astro.config.mjs` | Site URL, sidebar, logo, social, articles plugin |
 | `src/lib/consent.mjs` | Cookie banner + Consent Mode v2 (`G-E38EP8PJSR`) |
 | `public/CNAME` | Custom domain (`cicerone.dev`) |
