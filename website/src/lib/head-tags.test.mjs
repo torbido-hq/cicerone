@@ -9,6 +9,8 @@ const head = `<title>Page</title>
 <meta property="og:type" content="article"><meta property="og:title" content="Page">
 <meta property="og:description" content="A > B"><meta property="og:image" content="/a.png">
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="/a.png">
+<meta property="og:image:alt" content="A"><meta name="twitter:image:alt" content="A">
+<link rel="apple-touch-icon" href="/icon.png">
 <!-- <meta property="og:image" content="/old.png"> -->
 <meta name="generator" content="Astro"><meta name="generator" content="Starlight">
 <link rel="preconnect" href="https://a.example"><link rel="preconnect" href="https://b.example">`;
@@ -30,8 +32,18 @@ test('headTagProblems reports duplicates', () => {
 	);
 });
 
+test('headTagProblems reports duplicates of tags that are not required', () => {
+	assert.deepEqual(headTagProblems(page('<link rel="apple-touch-icon" href="/b.png">')), [
+		'2 × apple-touch-icon',
+	]);
+});
+
 test('headTagProblems reports a missing required tag', () => {
 	assert.deepEqual(headTagProblems(page().replace('<title>Page</title>', '')), ['missing title']);
+	assert.deepEqual(
+		headTagProblems(page().replace('<meta property="og:image:alt" content="A">', '')),
+		['missing og:image:alt'],
+	);
 });
 
 test('headTagProblems reports empty tags', () => {

@@ -6,8 +6,10 @@ const REQUIRED = [
 	'og:title',
 	'og:description',
 	'og:image',
+	'og:image:alt',
 	'twitter:card',
 	'twitter:image',
+	'twitter:image:alt',
 ];
 const SINGLE_LINKS = ['canonical', 'sitemap', 'apple-touch-icon'];
 const TAG = /<(title|meta|link)\b((?:[^>"']|"[^"]*"|'[^']*')*)>([^<]*)/gi;
