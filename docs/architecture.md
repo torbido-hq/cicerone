@@ -49,7 +49,7 @@ search weights, see [search-weights.md](search-weights.md).
 | `artifact.py` | Optional versioned fitted-model bundle (schema **v3**: RecTools `save`/`load_model` for library models + pickle envelope; `content_fallback` still pickle) |
 | `automl.py` | Optional: backtests candidate models/weights/`rrf_k` configs over time-based folds of event history and picks the best one |
 | `experiment/` | Sticky A/B assignment, per-variant recipes, sequential stats, guardrails, promote state / exposure log; `thompson.py` job-time Thompson allocation |
-| `track/` | Impression/click ingest (`POST /track`), JSONL/db store, rec history snapshots |
+| `track/` | Impression/click ingest (`POST /track`), JSONL/db store, rec history snapshots. `normalize.recommendation_rows` keeps other surfaces out of experiments, Thompson and replay |
 | `evaluation/` | CTR/CVR attribution and production replay (`metrics.py`, `served.py`, `tracking.py`) |
 | `cli.py` | `cicerone` console script (`start` (alias `run`) / `job` / `serve` / `dashboard` / `scheduler` / `users` / `forget-user` / `export-openapi`; `--config`, `--log-level`, `--log-format`) |
 | `forget.py` | `forget_user`: drop one user's recommendations, track rows, exposures, and history |
@@ -63,7 +63,7 @@ search weights, see [search-weights.md](search-weights.md).
 | `serve/consumed.py` | Serve-time hide of items in `[input]` / process-local incremental overlay |
 | `serve/catalog_routes.py` | User / item / event writes against `[input]` |
 | `io/catalog.py` | Catalog store protocol for live users / items / events |
-| `serve/surfaces.py` | `GET /popular`, `/latest`, `/similar/{item_id}`, `POST /session/recommendations` |
+| `serve/surfaces.py` | `GET /popular`, `/latest`, `/similar/{item_id}`, `POST /session/recommendations`; logs impressions with their `surface` when the request names a user |
 | `io/surfaces.py` | Job-time popular / latest / item-neighbor snapshots |
 | `serve/events_routes.py` | Optional `POST /events` webhook mount when `[events]` webhook is enabled |
 | `serve/bootstrap_events.py` | Start/stop the serve-process event worker (micro-batch → write-through) |

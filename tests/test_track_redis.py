@@ -576,3 +576,13 @@ def test_redis_track_reads_and_erases_in_scan_pages(monkeypatch):
     assert len(store.read_rows()) == 5
     assert store.delete_redis_rows("alice") == 5
     assert client.scan_pages[-2:] == [3, 3]
+
+
+def test_redis_track_keeps_the_surface_and_forgets_every_surface():
+    store = _store(_FakeRedis())
+    store.append_rows([_row(), _row(event_id="imp-2", surface="session")])
+    assert {row["event_id"]: row["surface"] for row in store.read_rows()} == {
+        "imp-1": "recommendations",
+        "imp-2": "session",
+    }
+    assert store.delete_redis_rows("alice") == 2

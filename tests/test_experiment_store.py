@@ -486,6 +486,34 @@ def test_write_state_db_rolls_back_alter_when_fence_lost_after_ddl(tmp_path) -> 
     assert "payload" not in columns
 
 
+def test_write_state_db_keeps_the_stored_state_when_the_fence_is_lost_after_adding_payload(
+    tmp_path, monkeypatch
+) -> None:
+    from cicerone.experiment import store_db
+
+    engine = create_engine(f"sqlite+pysqlite:///{tmp_path / 'exp.db'}")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE experiment_state (experiment_id TEXT, promoted_variant TEXT, promoted_at TEXT)"
+            )
+        )
+        conn.execute(text("INSERT INTO experiment_state VALUES ('exp', 'newer', NULL)"))
+    held = [True]
+    real_add = store_db.add_missing_columns
+
+    def _add_then_lose_the_lease(*args) -> None:
+        real_add(*args)
+        held[0] = False
+
+    monkeypatch.setattr(store_db, "add_missing_columns", _add_then_lose_the_lease)
+    store = ExperimentStore(sqlite_output(tmp_path / "exp.db"), fence=retrain_fence(None, lambda: held[0]))
+    with pytest.raises(LockLostError, match="retrain lock lost before write"):
+        store.write_state(experiment_state("exp", promoted_variant="stale"))
+    assert held == [False]
+    assert store.read_state()["promoted_variant"] == "newer"
+
+
 def test_append_exposures_rechecks_after_file_lock(tmp_path, monkeypatch) -> None:
     from contextlib import contextmanager
 

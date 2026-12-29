@@ -14,6 +14,7 @@ from cicerone import job
 from cicerone.blending import COLD_START_USER_ID
 from cicerone.config import IOSettings
 from cicerone.config.constants import DEFAULT_SERVE_MAX_K
+from cicerone.experiment.thompson import allocate_thompson
 from cicerone.job import _recommendation_user_count, _target_user_ids
 from cicerone.locks import LockLostError, WriteFence
 from cicerone.model import RRF_K
@@ -3949,3 +3950,63 @@ def test_job_track_since_reaches_back_to_an_old_thompson_window(tmp_path, monkey
     since = job_track_since(settings)
     assert since is not None
     assert pd.Timestamp(since) == pd.Timestamp("2019-12-31T00:00:00+00:00")
+
+
+def test_select_thompson_recipes_ignores_other_surfaces(tmp_path, monkeypatch):
+    from cicerone.config.settings import ExperimentSettings, TrackSettings, VariantSettings
+    from cicerone.experiment.recipes import ResolvedRecipe
+    from cicerone.feature_config import BlendingConfig
+    from cicerone.job import _select_thompson_recipes
+
+    blending = BlendingConfig(enabled=False)
+    recipes = tuple(
+        ResolvedRecipe(name, 0.5, ("popular",), None, None, "priority", blending, True, True)
+        for name in ("control", "treatment")
+    )
+    settings = make_settings(
+        experiment=ExperimentSettings(
+            enabled=True,
+            id="ranking-cvr",
+            allocation="thompson",
+            variants=tuple(VariantSettings(name=recipe.name, traffic=0.5) for recipe in recipes),
+        ),
+        track=TrackSettings(enabled=True),
+        output=local_output(tmp_path),
+    )
+    trials: list[dict] = []
+
+    def _allocate(**kwargs):
+        trials.append(kwargs["window_trials"])
+        return allocate_thompson(**kwargs)
+
+    monkeypatch.setattr("cicerone.job.allocate_thompson", _allocate)
+
+    def _shown(variant: str, **fields: str) -> list[dict]:
+        row = {"user_id": f"u-{variant}", "item_id": "i1", "variant": variant, "experiment_id": "ranking-cvr"}
+        key = f"{variant}-{fields.get('surface')}"
+        now = pd.Timestamp.now(tz="UTC")
+        return [
+            {
+                **row,
+                **fields,
+                "kind": kind,
+                "rank": 1,
+                "occurred_at": (now - pd.Timedelta(minutes=age)).isoformat(),
+                "event_id": f"{kind}-{key}",
+            }
+            for kind, age in (("impression", 10), ("click", 9))
+        ]
+
+    def _select(track: list[dict]):
+        return _select_thompson_recipes(
+            settings, recipes, pd.DataFrame(), preloaded_track=track, preloaded_recs=pd.DataFrame()
+        )
+
+    listed = [*_shown("control"), *_shown("treatment", surface="recommendations")]
+    popular = [*_shown("control", surface="popular"), *_shown("treatment", surface="popular")]
+    only_popular = _select(popular)
+    assert (only_popular.recipes, trials) == (recipes, [])
+    _select(listed)
+    _select([*listed, *popular])
+    assert trials[0]["control"].impressions == trials[0]["treatment"].impressions == 1
+    assert trials[1] == trials[0]

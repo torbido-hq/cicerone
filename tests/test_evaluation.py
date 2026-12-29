@@ -2931,3 +2931,118 @@ def test_item_feature_specs_from_features_toml(tmp_path) -> None:
     assert _item_feature_specs(settings) == (("category", "categorical"),)
     settings = make_settings(output=output, feature_config_path=str(tmp_path / "missing.toml"))
     assert _item_feature_specs(settings) == ()
+
+
+def _surface_track(user: str, item: str, surface: str | None, *, clicked: bool) -> list[dict]:
+    stamp = {"user_id": user, "item_id": item, "variant": "control"}
+    if surface is not None:
+        stamp["surface"] = surface
+    key = f"{user}-{item}-{surface}"
+    rows = [
+        {
+            **stamp,
+            "kind": "impression",
+            "rank": 1,
+            "occurred_at": "2026-08-28T12:00:00Z",
+            "event_id": f"i-{key}",
+        }
+    ]
+    if clicked:
+        rows.append({**stamp, "kind": "click", "occurred_at": "2026-08-28T12:05:00Z", "event_id": f"c-{key}"})
+    return rows
+
+
+def test_evaluate_tracking_splits_surfaces_and_keeps_the_headline() -> None:
+    conversions = pd.DataFrame(
+        [
+            {
+                "user_id": "a",
+                "item_id": "ipa",
+                "event_type": "purchase",
+                "occurred_at": "2026-08-28T13:00:00Z",
+            },
+        ]
+    )
+    listed = [
+        *_surface_track("a", "ipa", None, clicked=False),
+        *_surface_track("a", "stout", "recommendations", clicked=True),
+    ]
+    elsewhere = [
+        # Same user and item as an unclicked recommendation: the click stays with popular.
+        *_surface_track("a", "ipa", "popular", clicked=True),
+        *_surface_track("b", "ipa", "popular", clicked=False),
+        # Clicked as a recommendation, not here.
+        *_surface_track("a", "stout", "popular", clicked=False),
+        *_surface_track("b", "stout", "similar", clicked=False),
+    ]
+    alone = evaluate_tracking(track_rows=listed, conversions=conversions)
+    mixed = evaluate_tracking(track_rows=[*elsewhere, *listed], conversions=conversions)
+    before, after = alone.as_dict(), mixed.as_dict()
+    assert list(before.pop("by_surface")) == ["recommendations"]
+    by_surface = after.pop("by_surface")
+    assert after == before
+    assert after["overall"]["ctr"] == pytest.approx(0.5)
+    assert {
+        name: (row["n_impressions"], row["n_clicks"], row["ctr"]) for name, row in by_surface.items()
+    } == {"recommendations": (2, 1, 0.5), "popular": (3, 1, pytest.approx(1 / 3)), "similar": (1, 0, 0.0)}
+    assert by_surface["popular"]["n_conversions_click"] == 1
+
+
+def test_evaluate_tracking_reports_surfaces_without_recommendation_impressions() -> None:
+    report = evaluate_tracking(
+        track_rows=_surface_track("a", "ipa", "latest", clicked=True), conversions=pd.DataFrame()
+    )
+    assert report.overall.n_impressions == 0
+    assert {name: row.n_impressions for name, row in report.by_surface.items()} == {
+        "latest": 1,
+        "recommendations": 0,
+    }
+
+
+def test_score_previous_run_replay_ignores_other_surfaces(tmp_path) -> None:
+    from cicerone.config.settings import ExperimentSettings, VariantSettings
+    from cicerone.job import _score_previous_run
+    from cicerone.track.normalize import normalize_track
+    from cicerone.track.store import TrackStore
+
+    output = local_output(tmp_path)
+    stamp = f"{RECENT_DAY}T03:00:00+00:00"
+    listed = {"user_id": "alice", "item_id": "ipa", "rank": 1, "variant": "control"}
+    recs = pd.DataFrame([{**listed, "score": 1.0, "source": "personalized"}])
+    recs.to_parquet(tmp_path / "recommendations.parquet", index=False)
+    store = TrackStore(output)
+    settings = make_settings(
+        track={"enabled": True},
+        eval={"enabled": True},
+        output=output,
+        experiment=ExperimentSettings(
+            enabled=True,
+            id="exp-1",
+            variants=(
+                VariantSettings(name="control", traffic=0.5),
+                VariantSettings(name="treatment", traffic=0.5),
+            ),
+        ),
+    )
+    purchase = {"event_type": "purchase", "occurred_at": f"{RECENT_DAY}T12:00:00Z"}
+    events = pd.DataFrame(
+        [{"user_id": "alice", "item_id": item, **purchase} for item in ("ipa", "stout")]
+        + [{"user_id": "bob", "item_id": "stout", **purchase}]
+    )
+
+    def _impression(**fields: object) -> dict:
+        row = {**listed, "kind": "impression", "experiment_id": "exp-1", "generated_at": stamp}
+        return normalize_track({**row, "occurred_at": f"{RECENT_DAY}T04:00:00Z", **fields}).as_row()
+
+    store.append_rows([_impression()])
+    _, before = _score_previous_run(settings, events, {"generated_at": stamp})
+    store.append_rows(
+        [
+            _impression(item_id="stout", rank=2, surface="popular"),
+            _impression(user_id="bob", item_id="stout", surface="popular", variant="treatment"),
+        ]
+    )
+    track, after = _score_previous_run(settings, events, {"generated_at": stamp})
+    assert track is not None and track["by_surface"]["popular"]["n_impressions"] == 2
+    assert before is not None
+    assert after == before

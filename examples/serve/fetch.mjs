@@ -50,6 +50,7 @@ if (process.env.CICERONE_POST_TRACK === "1" && body.items?.length) {
         occurred_at: new Date().toISOString(),
         variant: body.variant,
         generated_at: body.generated_at,
+        surface: "recommendations",
       })),
     ),
   });

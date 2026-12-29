@@ -31,6 +31,7 @@ from cicerone.io.base import InputSource
 from cicerone.io.factory import build_manifest_reader
 from cicerone.io.recommendation_schema import USER_COLUMN, VARIANT_COLUMN, pick_fallback_variant
 from cicerone.locks import LockBackend, WriteFence
+from cicerone.track.normalize import recommendation_rows
 from cicerone.track.store import TrackStore, open_track_store
 from cicerone.track.store_common import DASHBOARD_TRACK_FLOOR_HOURS, lookback_since
 from cicerone.values import utc_stamp
@@ -236,7 +237,9 @@ def score_previous_run(
     # A failed read is not an empty log: scoring it would replace the last report with zeros.
     track_read_failed = loaded_track is None
     track_rows = loaded_track or []
-    wanted = generated_ats_from_track(track_rows, previous_generated_at)
+    # Replay scores GET /recommendations lists; other surfaces only reach the track report.
+    list_rows = recommendation_rows(track_rows)
+    wanted = generated_ats_from_track(list_rows, previous_generated_at)
     history = None
     if wanted:
 
@@ -259,7 +262,7 @@ def score_previous_run(
         # Wrapped in a tuple so a failed replay (None) differs from "no assignments".
         replayed = try_load(
             "compute served eval",
-            lambda: (replay_assignments(settings, previous_recs, track_rows),),
+            lambda: (replay_assignments(settings, previous_recs, list_rows),),
             None,
             log=logger,
             errors=OPTIONAL_EVAL_ERRORS,
@@ -297,7 +300,7 @@ def score_previous_run(
                 primary_metric=settings.experiment.primary_metric,
             )
             impression_recs = recs_from_impressions(
-                track_rows,
+                list_rows,
                 generated_at=previous_generated_at,
                 recommendations=previous_recs,
             )

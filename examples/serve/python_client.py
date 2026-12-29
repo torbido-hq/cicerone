@@ -58,7 +58,7 @@ def main() -> int:
             for row in body.items
         ]
         try:
-            tracked = client.track(payload)
+            tracked = client.track(payload, surface="recommendations")
         except ServeClientError as exc:
             print(f"track failed: {exc}", file=sys.stderr)
             return 1

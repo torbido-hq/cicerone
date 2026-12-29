@@ -96,6 +96,7 @@ if [[ "${CICERONE_POST_TRACK:-}" == "1" ]]; then
 import json, os
 print(json.dumps({
     "kind": "impression",
+    "surface": "recommendations",
     "user_id": os.environ["USER_ID"],
     "item_id": "ipa-001",
     "rank": 1,

@@ -112,13 +112,13 @@ events worker loads the last artifact for write-through only:
 | `PUT`/`GET`/`DELETE` | `/users/{user_id}`, `/items/{item_id}` | Catalog upsert when `[input]` is dataset or table-backed db (not query-backed) |
 | `POST` | `/catalog/events` | Persist events on writable dataset or table-backed db `[input]` |
 | `GET`/`DELETE` | `/catalog/events/{user_id}` | List or delete a user's catalog events |
-| `GET` | `/popular` | Precomputed popular items |
+| `GET` | `/popular` | Precomputed popular items. This and the next three return `surface` for `POST /track` |
 | `GET` | `/latest` | Precomputed latest items |
 | `GET` | `/similar/{item_id}` | Item-to-item neighbors from the last job |
-| `POST` | `/session/recommendations` | Anonymous session recommend via neighbors |
+| `POST` | `/session/recommendations` | Anonymous session recommend via neighbors (optional `user_id` to log impressions under) |
 | `GET` | `/metrics` | Prometheus text format, only with `[serve].metrics_enabled` (`X-Metrics-Token` required, not the bearer) |
 | `POST` | `/events` | Incremental ingest when `[events]` `kind = "webhook"` (`202` = queued, not written) |
-| `POST` | `/track` | Impressions/clicks when `[track]` is on (`202` = row persisted). Not training |
+| `POST` | `/track` | Impressions/clicks when `[track]` is on (`202` = row persisted), with an optional `surface`. Not training |
 | `GET` | `/docs` / `/redoc` | Interactive OpenAPI docs (Swagger / ReDoc) |
 | `GET` | `/openapi.json` | Machine-readable OpenAPI schema |
 

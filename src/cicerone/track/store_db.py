@@ -14,10 +14,17 @@ from sqlalchemy import BigInteger, Column, Engine, Insert, Integer, Table, Text,
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.schema import CreateTable
 
 from cicerone.config.constants import MYSQL_KEY_CHARS, ConfigError
-from cicerone.io.db_errors import MISSING_TABLE_ERRORS, is_missing_column_error, is_missing_table_error
+from cicerone.io.db_errors import (
+    MISSING_TABLE_ERRORS,
+    is_missing_column_any_backend,
+    is_missing_column_error,
+    is_missing_table_error,
+)
+from cicerone.io.db_store import add_missing_columns
 from cicerone.io.engines import (
     JSON_PAYLOAD_TYPE,
     TEXT_KEY_TYPE,
@@ -62,7 +69,16 @@ class TrackDbBackend:
 
     def append_accepted(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         with self._append_lock, self._fence.lease():
-            return self._append_rows_db(rows)
+            try:
+                return self._append_rows_db(rows)
+            except SQLAlchemyError as exc:
+                if not is_missing_column_any_backend(exc):
+                    raise
+                # A table from an earlier release has no surface column.
+                self._fence.ensure()
+                table = self._track_table
+                add_missing_columns(self.engine(), table.name, {"surface": table.c.surface.type})
+                return self._append_rows_db(rows)
 
     def read_rows(
         self, *, kind: str | None, experiment_id: str | None, since: str | None
@@ -115,6 +131,7 @@ class TrackDbBackend:
             Column("variant", Text),
             Column("experiment_id", Text),
             Column("generated_at", Text),
+            Column("surface", Text),
         )
 
     @cached_property

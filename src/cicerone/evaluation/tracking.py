@@ -9,7 +9,7 @@ from typing import Any
 
 import pandas as pd
 
-from cicerone.config.constants import TRACK_KIND_CLICK, TRACK_KIND_IMPRESSION
+from cicerone.config.constants import SURFACE_RECOMMENDATIONS, TRACK_KIND_CLICK, TRACK_KIND_IMPRESSION
 from cicerone.evaluation.metrics import (
     SliceMetrics,
     coalesce_column,
@@ -29,6 +29,7 @@ from cicerone.io.recommendation_schema import (
     USER_COLUMN,
     VARIANT_COLUMN,
 )
+from cicerone.track.normalize import track_surface
 
 DEFAULT_CONVERSION_TYPE = "purchase"
 
@@ -39,6 +40,7 @@ class TrackEvalReport:
     by_rank: dict[str, SliceMetrics] = field(default_factory=dict)
     by_source: dict[str, SliceMetrics] = field(default_factory=dict)
     by_variant: dict[str, SliceMetrics] = field(default_factory=dict)
+    by_surface: dict[str, SliceMetrics] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +48,7 @@ class TrackEvalReport:
             "by_rank": {key: value.as_dict() for key, value in sorted(self.by_rank.items())},
             "by_source": {key: value.as_dict() for key, value in sorted(self.by_source.items())},
             "by_variant": {key: value.as_dict() for key, value in sorted(self.by_variant.items())},
+            "by_surface": {key: value.as_dict() for key, value in sorted(self.by_surface.items())},
         }
 
 
@@ -189,6 +192,43 @@ def _prepare_click_frames(
     return _ClickFrames(impressions, clicks, matched_clicks, window)
 
 
+@dataclass(frozen=True)
+class _AttributedFrames:
+    impressions: pd.DataFrame
+    matched_clicks: pd.DataFrame
+    view_conversions: pd.DataFrame
+    click_conversions: pd.DataFrame
+
+    def overall(self) -> SliceMetrics:
+        return metrics_for_impression_slice(
+            self.impressions, self.matched_clicks, self.view_conversions, self.click_conversions
+        )
+
+
+def _attribute(prepared: _ClickFrames | None, conv: pd.DataFrame) -> _AttributedFrames | None:
+    if prepared is None:
+        return None
+    return _AttributedFrames(
+        impressions=prepared.impressions,
+        matched_clicks=prepared.matched_clicks,
+        view_conversions=(
+            merge_asof_events(conv, prepared.impressions, window=prepared.window) if not conv.empty else conv
+        ),
+        click_conversions=_click_conversions(conv, prepared.matched_clicks, prepared.window),
+    )
+
+
+def _rows_by_surface(rows: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    if rows.empty:
+        return {}
+    if "surface" not in rows.columns:
+        return {SURFACE_RECOMMENDATIONS: rows}
+    named = rows.assign(
+        surface=[track_surface({"surface": None if pd.isna(name) else name}) for name in rows["surface"]]
+    )
+    return {str(surface): group for surface, group in named.groupby("surface")}
+
+
 def evaluate_tracking(
     *,
     track_rows: Sequence[Mapping[str, Any]] | pd.DataFrame,
@@ -196,28 +236,34 @@ def evaluate_tracking(
     recommendations: pd.DataFrame | None = None,
     window_hours: float = 24.0,
 ) -> TrackEvalReport:
+    """Score ``recommendations`` rows; other surfaces appear only in ``by_surface``."""
     empty = SliceMetrics(0, 0, 0, 0, 0.0, 0.0, 0.0, 0)
-    prepared = _prepare_click_frames(
-        track_rows,
-        window_hours=window_hours,
-        recommendations=recommendations,
-        annotate_source=True,
-    )
-    if prepared is None:
-        return TrackEvalReport(overall=empty)
-    impressions = prepared.impressions
-    matched_clicks = prepared.matched_clicks
-    window = prepared.window
     conv = normalized_frame(conversions)
     conv = with_join_keys(conv) if not conv.empty and "event_type" in conv.columns else pd.DataFrame()
-    view_conv = merge_asof_events(conv, impressions, window=window) if not conv.empty else conv
-    click_conv = _click_conversions(conv, matched_clicks, window)
-    overall = metrics_for_impression_slice(impressions, matched_clicks, view_conv, click_conv)
+    rows = _rows_by_surface(normalized_frame(track_rows))
+    main_rows = rows.pop(SURFACE_RECOMMENDATIONS, pd.DataFrame())
+    by_surface: dict[str, SliceMetrics] = {}
+    for surface, surface_rows in rows.items():
+        # Attributed apart from the other lists: a click counts only for the list it came from.
+        attributed = _attribute(_prepare_click_frames(surface_rows, window_hours=window_hours), conv)
+        if attributed is not None:
+            by_surface[surface] = attributed.overall()
+    main = _attribute(
+        _prepare_click_frames(
+            main_rows, window_hours=window_hours, recommendations=recommendations, annotate_source=True
+        ),
+        conv,
+    )
+    if main is None:
+        if by_surface:
+            by_surface[SURFACE_RECOMMENDATIONS] = empty
+        return TrackEvalReport(overall=empty, by_surface=by_surface)
+    overall = main.overall()
     sliced = metrics_by_impression_dimensions(
-        impressions,
-        matched_clicks,
-        view_conv,
-        click_conv,
+        main.impressions,
+        main.matched_clicks,
+        main.view_conversions,
+        main.click_conversions,
         (RANK_COLUMN, SOURCE_COLUMN, VARIANT_COLUMN),
     )
     return TrackEvalReport(
@@ -225,6 +271,7 @@ def evaluate_tracking(
         by_rank=sliced.get(RANK_COLUMN, {}),
         by_source=sliced.get(SOURCE_COLUMN, {}),
         by_variant=sliced.get(VARIANT_COLUMN, {}),
+        by_surface={SURFACE_RECOMMENDATIONS: overall, **by_surface},
     )
 
 
