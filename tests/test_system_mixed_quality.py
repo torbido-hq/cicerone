@@ -17,6 +17,7 @@ import pandas as pd
 import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
+from support.dates import RECENT_DAY
 from support.system_db import (
     DASHBOARD_AUTH,
     OUTPUT_DB_TABLES,
@@ -93,7 +94,7 @@ def test_system_mixed_track_eval_quality_loop(quality_system: QualitySystem) -> 
             "user_id": "u1",
             "item_id": str(row["item_id"]),
             "rank": int(row["rank"]),
-            "occurred_at": "2026-09-01T13:00:00Z",
+            "occurred_at": f"{RECENT_DAY}T13:00:00Z",
             "event_id": f"sys-imp-{row['rank']}",
             "generated_at": generated_at,
         }
@@ -104,7 +105,7 @@ def test_system_mixed_track_eval_quality_loop(quality_system: QualitySystem) -> 
         "user_id": "u1",
         "item_id": first_item,
         "rank": int(items[0]["rank"]),
-        "occurred_at": "2026-09-01T13:05:00Z",
+        "occurred_at": f"{RECENT_DAY}T13:05:00Z",
         "event_id": "sys-clk-1",
         "generated_at": generated_at,
     }
@@ -126,7 +127,7 @@ def test_system_mixed_track_eval_quality_loop(quality_system: QualitySystem) -> 
                 "item_id": first_item,
                 "event_type": "purchase",
                 "quantity": 1,
-                "occurred_at": pd.Timestamp("2026-09-01T14:00:00Z"),
+                "occurred_at": pd.Timestamp(f"{RECENT_DAY}T14:00:00Z"),
             }
         ]
     )
