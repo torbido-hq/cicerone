@@ -99,7 +99,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Job neighbor snapshots keep at least `serve.default_k * 5` rows per item so session over-fetch still has candidates.
 - Dataset surface refresh applies a new popular/latest/neighbors snapshot only when all three files match the job stamp; a missing stamp or unreadable parquet keeps the last consistent trio.
 - Dataset `write_surfaces` rechecks the writer lease before each surface file.
-- Job builds popular/latest/neighbor frames only when the sink can write surfaces.
 - `ServeClient` popular/latest/similar send `exclude_unavailable` and `user_id`.
 - Popular snapshots break distinct-user ties by event count, then `item_id`.
 - Job marks `partial_outputs` before the multi-file surface write so a mid-write failure is not reported as clean.
@@ -114,18 +113,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - DB manifest ALTER uses a fixed type map so a failed first post-upgrade run cannot create `n_item_scores` as TEXT.
 - Job uses one weighting timestamp for training interactions and `latest_score`.
 - Item-score build strips item IDs before grouping so padded IDs do not crash the catalog write.
-- Job skips `write_item_scores` when the sink does not implement it and records `n_item_scores` as null.
 - New DB `recommendation_runs` tables get typed columns on first create, not TEXT from a null first write.
 - Job builds `item_scores` before taking the recommendations writer lock.
 - README says incremental write-through updates recommendations, not catalog `item_scores`.
-- `OutputSink` no longer requires `write_item_scores`; that method lives on optional `ItemScoresWriter`.
-- Job builds catalog `item_scores` only when the sink can write them.
 - Serve reuses a cached sorted `item_id` index for `GET /item-scores` pagination.
 - Serve snapshots the `item_scores` frame and id index under one lock so a refresh cannot pair a new index with an old page.
 - DB `item_scores` schema inspect and legacy-table replace run under the writer lock.
-- Search-weights docs say catalog writes apply to sinks that implement `ItemScoresWriter`.
 - Job sets `partial_outputs` only after a snapshot, score, or recommendation write succeeds.
-- Serve sorts and validates `item_scores` from readers that do not snapshot a cached id index.
 - In-memory SQLite `[input]` history is readable from serve worker threads, so default consumed hide still applies.
 - Catalog writes share the in-memory SQLite `[input]` engine, keep a writable `event_id`, and return 400 for blank path IDs. Query-backed db `[input]` stays 501.
 - Dataset `DELETE /users/{id}` ignores a nonempty `users.parquet` that has no `user_id` column instead of raising.
@@ -147,6 +141,91 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- **Breaking:** `cicerone.artifact.load_artifact`, `save_artifact` and
+  `recommend_from_artifact`. Use `loads_artifact` on the file's bytes, for
+  example `loads_artifact(Path("model.artifact").read_bytes())`. The job still
+  writes the artifact, for the `[events.online]` events worker.
+- **Breaking:** these re-exports. Import each name from the module that
+  defines it:
+  - `cicerone.evaluation`: `conversion_events_for_settings`,
+    `generated_ats_from_track`, `load_metric_events` from
+    `cicerone.evaluation.context`; `OCCURRED_AT`, `SliceMetrics`,
+    `merge_asof_events` from `cicerone.evaluation.metrics`;
+    `ServedEvalReport`, `evaluate_served`, `filter_events_to_recommended`,
+    `filter_recs_to_assigned`, `recs_from_history`, `recs_from_impressions`,
+    `replay_ks` from `cicerone.evaluation.served`; `DEFAULT_CONVERSION_TYPE`,
+    `TrackEvalReport`, `annotate_impression_source`, `conversion_event_types`,
+    `conversion_events`, `evaluate_tracking`, `filter_events_by_types`,
+    `user_track_outcomes` from `cicerone.evaluation.tracking`.
+  - `cicerone.events`: `EventBackpressureError`, `EventSource`,
+    `EventSourceError`, `EventSourceHealth`, `NormalizedEvent` from
+    `cicerone.events.base`; `DbEventSource` from `cicerone.events.db`;
+    `KafkaEventSource` from `cicerone.events.kafka`; `RabbitMQEventSource`
+    from `cicerone.events.rabbitmq`; `RedisStreamsEventSource` from
+    `cicerone.events.redis_streams`; `build_event_source`,
+    `registered_event_source_kinds` from `cicerone.events.registry`;
+    `S3EventSource` from `cicerone.events.s3`; `WebhookEventSource` from
+    `cicerone.events.webhook`.
+  - `cicerone.experiment`: `PRIMARY_METRIC_WEIGHTED` from
+    `cicerone.config.constants`; `assign_user`, `assign_variant`,
+    `assignment_bucket` from `cicerone.experiment.assignment`;
+    `ExperimentReport`, `IntersectionScore`, `evaluate_experiment`,
+    `exposure_row`, `user_outcome` from `cicerone.experiment.evaluate`;
+    `GuardrailReport`, `evaluate_guardrails` from
+    `cicerone.experiment.guardrails`; `COMBINERS`, `COMBINER_BLEND`,
+    `COMBINER_PRIORITY`, `COMBINER_RRF`, `ResolvedRecipe`, `TREATMENT_NAME`,
+    `apply_recipe`, `inherit_combiner`, `recipes_manifest_json`,
+    `resolve_recipes`, `resolve_variant_policy_configs`, `union_models`,
+    `validate_variant_models` from `cicerone.experiment.recipes`;
+    `ComparisonResult`, `VariantMetric`, `compare_variants`, `variant_metric`
+    from `cicerone.experiment.stats`; `ExperimentStore`, `experiment_state`
+    from `cicerone.experiment.store`; `CONTROL_NAME` from
+    `cicerone.io.recommendation_schema`.
+  - `cicerone.experiment.store`: `EXPOSURES_FILENAME`,
+    `EXPOSURE_LOG_BACKEND_ERROR`, `STATE_FILENAME` from
+    `cicerone.experiment.store_dataset`; `DEFAULT_STATE_TABLE`,
+    `EXPOSURE_COLUMNS` from `cicerone.experiment.store_db`.
+  - `cicerone.locks`: `writer_lock_held_here` from `cicerone.locks.hold`;
+    `REDIS_LOCK_TTL_MS`, `advisory_keys_from_lock_key` from
+    `cicerone.locks.keys`.
+  - `cicerone.model`: `DEFAULT_MODELS`, `RRF_K` from
+    `cicerone.config.constants`; `SOURCE_COLUMN` from
+    `cicerone.io.recommendation_schema`; `RANDOM_STATE` from
+    `cicerone.model.constants`; `LATEST_WINDOW_DAYS` from
+    `cicerone.model_config`.
+  - `cicerone.model.constants`: `DEFAULT_MODELS`, `RRF_K` from
+    `cicerone.config.constants`; `SOURCE_COLUMN` from
+    `cicerone.io.recommendation_schema`; `LATEST_WINDOW_DAYS` from
+    `cicerone.model_config`.
+  - `cicerone.publish`: `PublishError`, `RecommendationPublisher`,
+    `publish_recommendations` from `cicerone.publish.base`; `build_publisher`
+    from `cicerone.publish.factory`; `KafkaPublisher` from
+    `cicerone.publish.kafka`; `RabbitMQPublisher` from
+    `cicerone.publish.rabbitmq`.
+  - `cicerone.track`: `TRACK_KIND_CLICK`, `TRACK_KIND_IMPRESSION` from
+    `cicerone.config.constants`; `TrackNormalizeError`, `normalize_track` from
+    `cicerone.track.normalize`; `TrackStore` from `cicerone.track.store`.
+  - `cicerone.track.normalize`: `TRACK_KIND_CLICK` from
+    `cicerone.config.constants`.
+  - `cicerone.track.store`: `EVAL_FILENAME`, `HISTORY_COLUMNS`, `HISTORY_DIR`,
+    `TRACK_FILENAME`, `TRACK_LOG_BACKEND_ERROR`, `TRACK_LOG_HA_ERROR` from
+    `cicerone.track.store_common`; `history_part_name` from
+    `cicerone.track.store_dataset`.
+- **Breaking:** these unused names, which have no replacement:
+  - `cicerone.blending.build_latest_ranking`
+  - `cicerone.config.constants.StrategyName` (also `cicerone.config`)
+  - `cicerone.events.registry.register_event_source` (also `cicerone.events`)
+  - `cicerone.events.store.count_recommendation_users`
+  - `cicerone.io.base.ItemScoresWriter`
+  - `cicerone.model.constants.COLLABORATIVE_EPOCHS` (also `cicerone.model`)
+  - `cicerone.model.epoch_metrics.fit_lightfm_with_epoch_metrics`
+  - `cicerone.model.fit.merge_fit_options`
+  - `cicerone.model.recommend_cache.dataset_fingerprint`
+  - `cicerone.publish.factory.registered_publish_kinds` (also
+    `cicerone.publish`)
+  - `cicerone.serve.consumed.drop_item_ids`
+  - `cicerone.track.store_common.DASHBOARD_TRACK_FLOOR_HOURS`
+  - `cicerone.track.store_common.row_with_event_id`
 - `serve.port`, `job.trigger.port` and `dashboard.port` = 0 (any free
   port) is a `ConfigError`; ports are 1–65535.
 - `dashboard.lookup_k` is gone; setting it logs an unknown-key warning.

@@ -11,7 +11,6 @@ from uuid import NAMESPACE_URL, uuid5
 
 from cicerone.config.constants import (
     SURFACE_RECOMMENDATIONS,
-    TRACK_KIND_CLICK,
     TRACK_KIND_IMPRESSION,
     TRACK_KINDS,
     TRACK_SURFACES,
@@ -200,15 +199,3 @@ def _stable_event_id(
         # Left out for recommendations so ids derived before surfaces existed stay the same.
         parts = (*parts, surface)
     return str(uuid5(NAMESPACE_URL, json.dumps(parts, separators=(",", ":"))))
-
-
-__all__ = [
-    "TRACK_KIND_CLICK",
-    "TRACK_KIND_IMPRESSION",
-    "NormalizedTrack",
-    "TrackNormalizeError",
-    "assign_missing_event_id",
-    "normalize_track",
-    "recommendation_rows",
-    "track_surface",
-]
