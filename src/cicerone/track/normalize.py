@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from cicerone.config.constants import TRACK_KIND_IMPRESSION, TRACK_KINDS
+from cicerone.config.constants import (
+    SURFACE_RECOMMENDATIONS,
+    TRACK_KIND_IMPRESSION,
+    TRACK_KINDS,
+    TRACK_SURFACES,
+)
 from cicerone.events.normalize import EventNormalizeError, parse_occurred_at, supplied_event_id
 
 _REQUIRED = ("kind", "user_id", "item_id", "occurred_at")
@@ -30,6 +35,7 @@ class NormalizedTrack:
     variant: str | None
     experiment_id: str | None
     generated_at: str | None
+    surface: str = SURFACE_RECOMMENDATIONS
 
     def as_row(self) -> dict[str, Any]:
         return {
@@ -42,6 +48,7 @@ class NormalizedTrack:
             "variant": self.variant,
             "experiment_id": self.experiment_id,
             "generated_at": self.generated_at,
+            "surface": self.surface,
         }
 
 
@@ -56,6 +63,16 @@ def _optional_str(raw: Mapping[str, Any], key: str) -> str | None:
     if value in (None, ""):
         return None
     return str(value).strip() or None
+
+
+def track_surface(row: Mapping[str, Any]) -> str:
+    """The list a row came from; rows written before surfaces existed came from recommendations."""
+    surface = row.get("surface")
+    return SURFACE_RECOMMENDATIONS if surface is None else str(surface).strip().lower()
+
+
+def recommendation_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [row for row in rows if track_surface(row) == SURFACE_RECOMMENDATIONS]
 
 
 def _parse_rank(value: Any) -> int | None:
@@ -92,6 +109,9 @@ def normalize_track(payload: Any) -> NormalizedTrack:
     variant = _optional_str(raw, "variant")
     experiment_id = _optional_str(raw, "experiment_id")
     generated_at = _optional_str(raw, "generated_at")
+    surface = track_surface(raw)
+    if surface not in TRACK_SURFACES:
+        raise TrackNormalizeError(f"surface must be one of {list(TRACK_SURFACES)}, got {surface!r}")
     event_id = supplied_event_id(raw)
     if event_id is None:
         event_id = _stable_event_id(
@@ -103,6 +123,7 @@ def normalize_track(payload: Any) -> NormalizedTrack:
             variant=variant,
             experiment_id=experiment_id,
             generated_at=generated_at,
+            surface=surface,
         )
     return NormalizedTrack(
         kind=kind,
@@ -114,6 +135,7 @@ def normalize_track(payload: Any) -> NormalizedTrack:
         variant=variant,
         experiment_id=experiment_id,
         generated_at=generated_at,
+        surface=surface,
     )
 
 
@@ -135,6 +157,7 @@ def assign_missing_event_id(row: Mapping[str, Any]) -> dict[str, Any]:
         variant=_optional_str(item, "variant"),
         experiment_id=_optional_str(item, "experiment_id"),
         generated_at=_optional_str(item, "generated_at"),
+        surface=track_surface(item),
     )
     return item
 
@@ -160,8 +183,9 @@ def _stable_event_id(
     variant: str | None,
     experiment_id: str | None,
     generated_at: str | None,
+    surface: str,
 ) -> str:
-    parts = (
+    parts: tuple[str, ...] = (
         kind,
         user_id,
         item_id,
@@ -171,4 +195,7 @@ def _stable_event_id(
         experiment_id or "",
         generated_at or "",
     )
+    if surface != SURFACE_RECOMMENDATIONS:
+        # Left out for recommendations so ids derived before surfaces existed stay the same.
+        parts = (*parts, surface)
     return str(uuid5(NAMESPACE_URL, json.dumps(parts, separators=(",", ":"))))

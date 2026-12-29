@@ -10,7 +10,13 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 
 from cicerone.config import Settings
-from cicerone.config.constants import DEFAULT_SERVE_MAX_K
+from cicerone.config.constants import (
+    DEFAULT_SERVE_MAX_K,
+    SURFACE_LATEST,
+    SURFACE_POPULAR,
+    SURFACE_SESSION,
+    SURFACE_SIMILAR,
+)
 from cicerone.http_auth import optional_bearer_deps
 from cicerone.io.recommendation_schema import ITEM_COLUMN, RANK_COLUMN, SCORE_COLUMN, SOURCE_COLUMN
 from cicerone.io.surfaces_reader import SurfacesReader, similar_as_surface
@@ -72,6 +78,7 @@ def mount_surface_routes(
     *,
     surfaces: SurfacesReader,
     filter_ctx: Callable[[], dict[str, Any]],
+    log_impressions: Callable[..., None],
 ) -> None:
     dependencies = optional_bearer_deps(settings.serve.auth_token)
 
@@ -109,9 +116,14 @@ def mount_surface_routes(
             stored = set()
         record_recommendations_served(stored or {source})
 
-    def _surface(frame: pd.DataFrame, source: str, generated_at: str | None) -> SurfaceResponse:
+    def _serve(frame: pd.DataFrame, source: str, *, surface: str, user_id: str | None) -> dict[str, Any]:
         _record(frame, source)
-        return SurfaceResponse(generated_at=generated_at, items=frame_to_items(frame, source))
+        items = frame_to_items(frame, source)
+        generated_at = filter_ctx()["generated_at"]()
+        track_user = (user_id or "").strip()
+        if track_user:
+            log_impressions(items, user_id=track_user, surface=surface, generated_at=generated_at)
+        return {"generated_at": generated_at, "surface": surface, "items": items}
 
     @app.get(
         POPULAR_PATH,
@@ -136,7 +148,7 @@ def mount_surface_routes(
         rows = _maybe_hide(rows, user_id).head(top_k)
         if rows.empty:
             raise HTTPException(status_code=404, detail="No popular recommendations")
-        return _surface(rows, "popular_fallback", filter_ctx()["generated_at"]())
+        return SurfaceResponse(**_serve(rows, "popular_fallback", surface=SURFACE_POPULAR, user_id=user_id))
 
     @app.get(
         LATEST_PATH,
@@ -161,7 +173,7 @@ def mount_surface_routes(
         rows = _maybe_hide(rows, user_id).head(top_k)
         if rows.empty:
             raise HTTPException(status_code=404, detail="No latest recommendations")
-        return _surface(rows, "latest", filter_ctx()["generated_at"]())
+        return SurfaceResponse(**_serve(rows, "latest", surface=SURFACE_LATEST, user_id=user_id))
 
     @app.get(
         SIMILAR_PATH,
@@ -189,11 +201,8 @@ def mount_surface_routes(
         rows = _maybe_hide(rows, user_id).head(top_k)
         if rows.empty:
             raise HTTPException(status_code=404, detail=f"No similar items for item_id={item_id!r}")
-        _record(rows, "item_based")
         return SimilarResponse(
-            generated_at=filter_ctx()["generated_at"](),
-            item_id=item_id,
-            items=frame_to_items(rows, "item_based"),
+            item_id=item_id, **_serve(rows, "item_based", surface=SURFACE_SIMILAR, user_id=user_id)
         )
 
     @app.post(
@@ -242,9 +251,7 @@ def mount_surface_routes(
         if merged.empty:
             raise HTTPException(status_code=404, detail="No session recommendations")
         source = "popular_fallback" if used_fallback else "item_based"
-        _record(merged, source)
         return SessionRecommendResponse(
-            generated_at=filter_ctx()["generated_at"](),
             fallback=used_fallback,
-            items=frame_to_items(merged, source),
+            **_serve(merged, source, surface=SURFACE_SESSION, user_id=body.user_id),
         )

@@ -5,11 +5,13 @@ import re
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
-from support.fakes import FakeManifest
+from support.dates import RECENT_DAY
+from support.fakes import FakeManifest, raising
 from support.settings import local_output, make_settings, sqlite_output
 from support.system_spec import dashboard_users
 
 from cicerone.dashboard import ROBOTS_TAG, create_app
+from cicerone.evaluation.metrics import SliceMetrics
 from cicerone.http_security import CSRF_COOKIE
 from cicerone.track.store import TrackStore
 
@@ -120,7 +122,7 @@ def test_quality_page_live_metrics_from_track_rows(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-1",
                 }
             ).as_row()
@@ -157,7 +159,7 @@ def test_quality_live_label_when_stored_eval_lacks_track_eval(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-live-fallback",
                 }
             ).as_row()
@@ -189,7 +191,7 @@ def test_quality_context_propagates_unexpected_eval_errors(tmp_path, monkeypatch
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                 }
             ).as_row()
         ]
@@ -219,16 +221,15 @@ def test_quality_live_eval_error_falls_back_to_empty(tmp_path, monkeypatch):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                 }
             ).as_row()
         ]
     )
-    monkeypatch.setattr(
-        "cicerone.dashboard_quality.evaluate_tracking",
-        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("eval failed")),
-    )
+    failing_eval = raising(ValueError("eval failed"))
+    monkeypatch.setattr("cicerone.dashboard_quality.evaluate_tracking", failing_eval)
     context = quality_context(settings)
+    assert failing_eval.calls == 1
     assert context["empty_track"] is True
     assert context["track_eval"] is None
 
@@ -260,7 +261,7 @@ def test_quality_live_eval_pushes_conversion_event_types(tmp_path, monkeypatch):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-types",
                 }
             ).as_row()
@@ -291,7 +292,7 @@ def test_quality_live_eval_conversion_load_error_still_scores(tmp_path, monkeypa
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-live",
                 }
             ).as_row()
@@ -461,7 +462,7 @@ def test_quality_context_clears_error_when_live_track_succeeds(tmp_path, monkeyp
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-live",
                 }
             ).as_row()
@@ -492,7 +493,7 @@ def test_quality_live_eval_with_conversions(tmp_path):
                 "item_id": "i1",
                 "event_type": "purchase",
                 "quantity": 1,
-                "occurred_at": "2026-08-28T13:00:00Z",
+                "occurred_at": f"{RECENT_DAY}T13:00:00Z",
             }
         ]
     ).to_parquet(tmp_path / "events.parquet", index=False)
@@ -504,7 +505,7 @@ def test_quality_live_eval_with_conversions(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-conv",
                 }
             ).as_row()
@@ -522,7 +523,7 @@ def test_quality_live_eval_joins_history_when_current_recs_missing(tmp_path):
     from cicerone.track.normalize import normalize_track
 
     settings = _settings(tmp_path, track={"enabled": True})
-    stamp = "2026-08-28T03:00:00+00:00"
+    stamp = f"{RECENT_DAY}T03:00:00+00:00"
     store = TrackStore(settings.output)
     store.append_accepted_rows(
         [
@@ -532,7 +533,7 @@ def test_quality_live_eval_joins_history_when_current_recs_missing(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "generated_at": stamp,
                     "event_id": "imp-hist",
                 }
@@ -555,7 +556,7 @@ def test_quality_live_eval_concats_history_with_current_recs(tmp_path):
     from cicerone.track.normalize import normalize_track
 
     settings = _settings(tmp_path, track={"enabled": True})
-    stamp = "2026-08-28T03:00:00+00:00"
+    stamp = f"{RECENT_DAY}T03:00:00+00:00"
     store = TrackStore(settings.output)
     store.append_accepted_rows(
         [
@@ -565,7 +566,7 @@ def test_quality_live_eval_concats_history_with_current_recs(tmp_path):
                     "user_id": "u1",
                     "item_id": "hist-item",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "generated_at": stamp,
                     "event_id": "imp-hist-concat",
                 }
@@ -615,8 +616,8 @@ def test_quality_live_eval_loads_recommendations_for_tracked_users(tmp_path, mon
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
-                    "generated_at": "2026-08-28T03:00:00+00:00",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
+                    "generated_at": f"{RECENT_DAY}T03:00:00+00:00",
                     "event_id": "imp-window",
                 }
             ).as_row(),
@@ -626,8 +627,8 @@ def test_quality_live_eval_loads_recommendations_for_tracked_users(tmp_path, mon
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:05:00Z",
-                    "generated_at": "2026-08-28T03:00:00+00:00",
+                    "occurred_at": f"{RECENT_DAY}T12:05:00Z",
+                    "generated_at": f"{RECENT_DAY}T03:00:00+00:00",
                     "event_id": "imp-window-2",
                 }
             ).as_row(),
@@ -653,8 +654,8 @@ def test_quality_live_eval_history_error_keeps_current_recs(tmp_path, monkeypatc
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
-                    "generated_at": "2026-08-28T03:00:00+00:00",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
+                    "generated_at": f"{RECENT_DAY}T03:00:00+00:00",
                     "event_id": "imp-keep-recs",
                 }
             ).as_row()
@@ -948,7 +949,7 @@ def test_quality_live_track_replay_delta_skips_current_manifest(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-live-delta",
                 }
             ).as_row()
@@ -1396,3 +1397,78 @@ def test_quality_page_shows_diversity_metrics(tmp_path):
     assert "+0.1000" in ild_ten
     assert "Serendipity@10" in diversity
     assert "+0.1000" in diversity.split("Serendipity@10", 1)[1].split("</tr>", 1)[0]
+
+
+def _slice(n_impressions: int, n_clicks: int) -> dict[str, float]:
+    return SliceMetrics(
+        n_impressions, n_clicks, 0, 0, n_clicks / n_impressions if n_impressions else 0.0, 0.0, 0.0, 1
+    ).as_dict()
+
+
+@pytest.mark.parametrize("overall", [_slice(4, 1), _slice(0, 0)])
+def test_quality_page_shows_ctr_per_surface(tmp_path, overall):
+    settings = _settings(tmp_path, track={"enabled": True})
+    by_surface = {"popular": _slice(8, 3), "recommendations": overall}
+    TrackStore(settings.output).write_eval({"track_eval": {"overall": overall, "by_surface": by_surface}})
+    app = create_app(settings, FakeManifest(None), dashboard_users("alice", "s3cret"))
+    response = TestClient(app).get("/dashboard/quality", auth=("alice", "s3cret"))
+    assert response.status_code == 200
+    assert "No impressions yet." not in response.text
+    assert "CTR and conversion by surface" in response.text
+    row = re.search(r">popular</th>(.*?)</tr>", response.text, re.DOTALL)
+    assert row is not None
+    assert [cell.strip() for cell in re.findall(r"<td[^>]*>(.*?)</td>", row.group(1))][:2] == ["8", "3"]
+    assert "37.5" in row.group(1)
+    assert "cover recommendations only" in response.text
+
+
+def test_quality_page_hides_the_surface_table_for_one_surface(tmp_path):
+    settings = _settings(tmp_path, track={"enabled": True})
+    only = _slice(4, 1)
+    TrackStore(settings.output).write_eval(
+        {"track_eval": {"overall": only, "by_surface": {"recommendations": only}}}
+    )
+    app = create_app(settings, FakeManifest(None), dashboard_users("alice", "s3cret"))
+    response = TestClient(app).get("/dashboard/quality", auth=("alice", "s3cret"))
+    assert "Impressions" in response.text
+    assert "CTR and conversion by surface" not in response.text
+
+
+def test_quality_live_eval_keeps_sources_apart_from_other_surfaces(tmp_path, monkeypatch):
+    from cicerone.dashboard_quality import quality_context
+    from cicerone.track.normalize import normalize_track
+
+    settings = _settings(tmp_path, track={"enabled": True})
+    store = TrackStore(settings.output)
+    stamps = {"personalized": f"{RECENT_DAY}T03:00:00+00:00", "popular": f"{RECENT_DAY}T04:00:00+00:00"}
+    for source, stamp in stamps.items():
+        recs = pd.DataFrame([{"user_id": "u1", "item_id": "i1", "rank": 1, "score": 1.0, "source": source}])
+        store.append_history(recs, generated_at=stamp)
+    impression = {
+        "kind": "impression",
+        "user_id": "u1",
+        "item_id": "i1",
+        "rank": 1,
+        "occurred_at": f"{RECENT_DAY}T12:00:00Z",
+    }
+    looked_up: list[set[str]] = []
+
+    def _load(_output, user_ids):
+        looked_up.append(set(user_ids))
+        return pd.DataFrame()
+
+    monkeypatch.setattr("cicerone.dashboard_quality.load_recommendations_for_users", _load)
+
+    def _append(event_id: str, **fields: str) -> None:
+        store.append_accepted_rows([normalize_track({**impression, "event_id": event_id, **fields}).as_row()])
+
+    _append("stamped", generated_at=stamps["personalized"])
+    _append("unstamped", occurred_at=f"{RECENT_DAY}T12:30:00Z")
+    before = quality_context(settings)["track_eval"]
+    _append("elsewhere", generated_at=stamps["popular"], surface="popular", user_id="guest")
+    _append("same-item", generated_at=stamps["popular"], surface="popular")
+    after = quality_context(settings)["track_eval"]
+    assert before["by_source"]["personalized"]["n_impressions"] == 2
+    assert after["by_surface"].pop("popular")["n_impressions"] == 2
+    assert after == before
+    assert looked_up == [{"u1"}, {"u1"}]

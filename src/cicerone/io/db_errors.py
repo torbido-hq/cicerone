@@ -22,6 +22,11 @@ def is_missing_column_error(exc: BaseException) -> bool:
     )
 
 
+def is_missing_column_any_backend(exc: BaseException) -> bool:
+    """Also matches MySQL's wording; callers of ``is_missing_column_error`` keep raising on MySQL."""
+    return is_missing_column_error(exc) or "unknown column" in db_error_message(exc)
+
+
 def is_missing_table_error(exc: BaseException) -> bool:
     if is_missing_column_error(exc):
         return False

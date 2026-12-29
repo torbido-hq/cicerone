@@ -277,7 +277,7 @@ prefix = "recommendations/latest"
 # category_column = "category" # items column used by ?category= filter
 # metrics_enabled = false # GET /metrics; needs metrics_token (sent as X-Metrics-Token)
 # metrics_token = "${METRICS_TOKEN}"
-# log_impressions = false # needs [track]; records returned GET items
+# log_impressions = false # needs [track]; records returned items (surfaces: only with a user_id)
 
 # Optional: ingest interaction events on the serve process for micro-batch
 # incremental updates between full retrains (write-through to [output]).

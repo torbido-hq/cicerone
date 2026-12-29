@@ -80,9 +80,14 @@ bytes fails that write: the job logs it, carries on and keeps the rows already
 stored. Config load refuses an `experiment.id` over 255 characters on MySQL.
 The eval, history and exposures tables have no primary key, so
 `sql_require_primary_key` and Group Replication refuse them; the job logs the
-error on every run, and serve on every exposure. Cicerone alters no existing
-table, except that experiment state adds a missing `payload` column to a
-hand-made table, as it does on Postgres and SQLite. The job skips the eval
+error on every run, and serve on every exposure. On every
+backend Cicerone alters an existing table only to add a missing column: new
+manifest keys on `recommendation_runs`, `payload` on a hand-made experiment
+state table, and `surface` on a track table from before 0.9, at the first
+track write after the upgrade. Without the
+`ALTER` privilege (table ownership on Postgres) that write fails, so add the
+column first: `ALTER TABLE recommendation_track ADD COLUMN surface TEXT`, with
+your `track_table` name if you set one. The job skips the eval
 report and history on MariaDB with a logged warning; experiment state isn't
 supported there and its writes fail with a server error, including during
 Thompson jobs. Requires MySQL 8.0 or later; CI tests 8.4. Track ingest, the
@@ -180,7 +185,7 @@ Required `auth_token` when `job.mode = "serve"`.
 | `category_column` | `"category"` | `?category=` filter |
 | `metrics_enabled` | `false` | `GET /metrics`; needs `metrics_token` |
 | `metrics_token` | unset | **Required** when `metrics_enabled`; scrapes send it as `X-Metrics-Token` |
-| `log_impressions` | `false` | Requires `[track]`. Records **returned** GET items, not browser renders. The HTTP response can return before the row is written; with 1000 appends pending the rows are dropped and counted in `cicerone_serve_appends_dropped_total` |
+| `log_impressions` | `false` | Requires `[track]`. Records **returned** items, not browser renders. `/popular`, `/latest`, `/similar/{item_id}` and `/session/recommendations` are logged only when the request has a `user_id`. The HTTP response can return before the row is written; with 1000 appends pending the rows are dropped and counted in `cicerone_serve_appends_dropped_total` |
 
 `GET /recommendations/{user_id}` is a lookup of materialized rows. It does
 not fit a model. **200** returns the object; **400** `limit` and `k`

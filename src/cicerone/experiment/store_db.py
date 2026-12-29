@@ -16,9 +16,10 @@ from sqlalchemy.schema import CreateTable
 from cicerone.io.db_errors import (
     SQL_READ_ERRORS,
     db_error_message,
-    is_missing_column_error,
+    is_missing_column_any_backend,
     is_missing_table_error,
 )
+from cicerone.io.db_store import add_missing_columns
 from cicerone.io.engines import JSON_PAYLOAD_TYPE, TEXT_KEY_TYPE, LazyEngine, quote_identifier, store_table
 from cicerone.io.options import sql_identifier, table_option
 from cicerone.io.sql_rows import append_frame_fenced, frame_records, replace_rows_fenced
@@ -36,11 +37,6 @@ EXPOSURE_COLUMNS: tuple[str, ...] = (
     "generated_at",
     "exposed_at",
 )
-
-
-def _is_missing_column(exc: BaseException) -> bool:
-    # MySQL's wording, matched only here: other callers of the shared check keep raising on MySQL.
-    return is_missing_column_error(exc) or "unknown column" in db_error_message(exc)
 
 
 def _state_payload_json(state: Mapping[str, Any]) -> str:
@@ -108,11 +104,11 @@ class ExperimentDbBackend:
                 engine,
             )
         except SQL_READ_ERRORS as exc:
-            if _is_missing_column(exc):
+            if is_missing_column_any_backend(exc):
                 try:
                     frame = pd.read_sql(text(f"SELECT * FROM {quoted_table} LIMIT 1"), engine)
                 except SQL_READ_ERRORS as retry_exc:
-                    if is_missing_table_error(retry_exc) or _is_missing_column(retry_exc):
+                    if is_missing_table_error(retry_exc) or is_missing_column_any_backend(retry_exc):
                         return None
                     logger.exception("Failed to read experiment state table %r", table)
                     raise
@@ -128,7 +124,6 @@ class ExperimentDbBackend:
         # Encode before the caller takes the fence; only the SQL runs under it.
         table = self._state_table
         engine = self.engine()
-        quoted_table = quote_identifier(engine, table.name)
         experiment_id = str(state.get("experiment_id") or "")
         promoted_variant = state.get("promoted_variant")
         promoted_at = state.get("promoted_at")
@@ -150,13 +145,11 @@ class ExperimentDbBackend:
                     conn.execute(CreateTable(table, if_not_exists=True))
                     replace_rows_fenced(conn, table.name, params, self._fence)
             except SQLAlchemyError as exc:
-                if not (_is_missing_column(exc) and "payload" in db_error_message(exc)):
+                if not (is_missing_column_any_backend(exc) and "payload" in db_error_message(exc)):
                     raise
+                self._fence.ensure()
+                add_missing_columns(engine, table.name, {"payload": table.c.payload.type})
                 with engine.begin() as conn:
-                    self._fence.ensure()
-                    payload = quote_identifier(engine, "payload")
-                    kind = table.c.payload.type.compile(dialect=engine.dialect)
-                    conn.execute(text(f"ALTER TABLE {quoted_table} ADD COLUMN {payload} {kind}"))
                     replace_rows_fenced(conn, table.name, params, self._fence)
 
         return _write
@@ -214,7 +207,7 @@ class ExperimentDbBackend:
             if is_missing_table_error(exc):
                 return []
             # The table may appear after inspection without an experiment_id column.
-            if experiment_id and selected is None and _is_missing_column(exc):
+            if experiment_id and selected is None and is_missing_column_any_backend(exc):
                 logger.warning("Exposures table %r has no experiment_id column; ignoring rows", table)
                 return []
             logger.exception("Failed to read exposures table %r", table)

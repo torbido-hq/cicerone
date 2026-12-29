@@ -308,18 +308,24 @@ EVENTS_CODE_SAMPLES: list[dict[str, str]] = [
 ]
 
 _TRACK_RUBY = _EVENTS_RUBY.replace(EVENTS_PATH, TRACK_PATH).replace(
-    '"event_type" => "purchase",\n  "quantity" => 1,', '"kind" => "impression",\n  "rank" => 1,'
+    '"event_type" => "purchase",\n  "quantity" => 1,',
+    '"kind" => "impression",\n  "rank" => 1,\n  "surface" => "recommendations",',
 )
 _TRACK_PYTHON = _EVENTS_PYTHON.replace(EVENTS_PATH, TRACK_PATH).replace(
-    '"event_type": "purchase",\n    "quantity": 1,', '"kind": "impression",\n    "rank": 1,'
+    '"event_type": "purchase",\n    "quantity": 1,',
+    '"kind": "impression",\n    "rank": 1,\n    "surface": "recommendations",',
 )
 _TRACK_JAVASCRIPT = _EVENTS_JAVASCRIPT.replace(EVENTS_PATH, TRACK_PATH).replace(
-    'event_type: "purchase",\n      quantity: 1,', 'kind: "impression",\n      rank: 1,'
+    'event_type: "purchase",\n      quantity: 1,',
+    'kind: "impression",\n      rank: 1,\n      surface: "recommendations",',
 )
 _TRACK_SHELL = (
     _EVENTS_SHELL.replace(EVENTS_PATH, TRACK_PATH)
-    .replace('"event_type": "purchase",\n    "quantity": 1,', '"kind": "impression", "rank": 1,')
-    .replace('event_type:"purchase",quantity:1', 'kind:"impression",rank:1')
+    .replace(
+        '"event_type": "purchase",\n    "quantity": 1,',
+        '"kind": "impression", "rank": 1, "surface": "recommendations",',
+    )
+    .replace('event_type:"purchase",quantity:1', 'kind:"impression",rank:1,surface:"recommendations"')
 )
 
 _ITEM_SCORES_PYTHON = f"""\

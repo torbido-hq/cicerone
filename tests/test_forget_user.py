@@ -7,9 +7,11 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from sqlalchemy import create_engine, text
+from support.settings import local_output, sqlite_output
 
 from cicerone.cli import main
 from cicerone.config import ConfigError, IOSettings
+from cicerone.config.constants import TRACK_SURFACES
 from cicerone.experiment.store import ExperimentStore
 from cicerone.forget import forget_user
 from cicerone.io.dataset_store import DatasetOutputSink
@@ -492,3 +494,24 @@ def test_cli_forget_user_prints_counts(tmp_path, capsys) -> None:
     assert "recommendations=1" in captured.out
     assert "track=1" in captured.out
     assert _remaining_users(_local(output)) == {"u2"}
+
+
+@pytest.mark.parametrize("kind", ["dataset", "db"])
+def test_forget_user_removes_rows_from_every_surface(tmp_path, kind) -> None:
+    output = local_output(tmp_path) if kind == "dataset" else sqlite_output(tmp_path / "out.db")
+    _seed(output)
+    TrackStore(output).append_accepted_rows(
+        [
+            {
+                "event_id": f"{user}-{surface}",
+                "user_id": user,
+                "item_id": "i",
+                "kind": "click",
+                "surface": surface,
+            }
+            for user in ("u1", "u2")
+            for surface in TRACK_SURFACES
+        ]
+    )
+    assert forget_user(output, "u1", fence=WriteFence()).track == 1 + len(TRACK_SURFACES)
+    assert {row["user_id"] for row in TrackStore(output).read_rows()} == {"u2"}

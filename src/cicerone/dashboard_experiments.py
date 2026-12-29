@@ -40,6 +40,7 @@ from cicerone.experiment.thompson import ArmCounts, parse_arm_counts, select_act
 from cicerone.feature_config import FeatureConfig, load_feature_config
 from cicerone.io.factory import build_manifest_reader
 from cicerone.locks import LockLostError, WriterLockBusyError
+from cicerone.track.normalize import recommendation_rows
 from cicerone.track.store import open_track_store
 from cicerone.track.store_common import lookback_since
 
@@ -273,7 +274,9 @@ def experiment_context(settings: Settings, store: ExperimentStore | None) -> dic
             track_f = pool.submit(
                 try_load,
                 "read track rows for experiment metrics",
-                lambda: open_track_store(settings).read_rows(experiment_id=experiment.id, since=since),
+                lambda: recommendation_rows(
+                    open_track_store(settings).read_rows(experiment_id=experiment.id, since=since)
+                ),
                 None,
                 log=logger,
             )

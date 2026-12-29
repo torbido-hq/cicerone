@@ -28,6 +28,7 @@ from cicerone.evaluation.tracking import conversion_event_types, evaluate_tracki
 from cicerone.events.store import load_recommendations_for_users
 from cicerone.io.base import ManifestReader
 from cicerone.io.recommendation_schema import ITEM_COLUMN, SOURCE_COLUMN, USER_COLUMN, VARIANT_COLUMN
+from cicerone.track.normalize import recommendation_rows
 from cicerone.track.store import TrackStore, open_track_store
 from cicerone.track.store_common import lookback_since
 
@@ -422,10 +423,9 @@ def _rank_curve_inverted(track_eval: dict[str, Any] | None, min_impressions: int
 def _no_impressions(track_eval: dict[str, Any] | None) -> bool:
     if not track_eval:
         return True
-    overall = track_eval.get("overall")
-    if not isinstance(overall, dict):
-        return True
-    return int(overall.get("n_impressions") or 0) <= 0
+    by_surface = track_eval.get("by_surface")
+    slices = [track_eval.get("overall"), *(by_surface.values() if isinstance(by_surface, dict) else ())]
+    return not any(isinstance(row, dict) and int(row.get("n_impressions") or 0) > 0 for row in slices)
 
 
 def _recommendations_for_track(settings: Settings, rows: list[dict[str, Any]]) -> pd.DataFrame | None:
@@ -451,7 +451,8 @@ def _live_track_eval(settings: Settings, store: TrackStore) -> dict[str, Any] | 
     conversions = pd.DataFrame()
     recs = None
     try:
-        wanted = generated_ats_from_track(rows)
+        list_rows = recommendation_rows(rows)
+        wanted = generated_ats_from_track(list_rows)
 
         def _load_conversions() -> pd.DataFrame:
             types = conversion_event_types(
@@ -464,7 +465,7 @@ def _live_track_eval(settings: Settings, store: TrackStore) -> dict[str, Any] | 
             )
 
         def _load_recs() -> pd.DataFrame | None:
-            return _recommendations_for_track(settings, rows)
+            return _recommendations_for_track(settings, list_rows)
 
         def _load_history() -> pd.DataFrame | None:
             if not wanted:

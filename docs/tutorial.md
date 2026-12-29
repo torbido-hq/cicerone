@@ -388,7 +388,8 @@ recency.
 
 By default the batch job discards fitted strategy weights after writing
 recommendations. With `[job].save_model_artifact = true` it also writes a
-versioned portable artifact you can reload later without re-training:
+versioned artifact. It exists for the events worker's `[events.online]` path,
+which updates recommendations between retrains:
 
 ```toml
 [job]

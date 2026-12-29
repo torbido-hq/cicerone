@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from sqlalchemy import create_engine
+from support.dates import RECENT_DAY
 from support.fakes import FakeLock, FakeManifest, raising
 from support.settings import local_output, make_settings
 from support.system_spec import dashboard_users
@@ -19,10 +20,6 @@ from cicerone.experiment.store import ExperimentStore, experiment_state
 from cicerone.io.recommendation_schema import VARIANT_COLUMN
 
 REPO_FEATURES = Path(__file__).resolve().parents[1] / "config" / "features.toml"
-
-
-def _recent_occurred_at() -> str:
-    return (pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _settings(tmp_path, **experiment_overrides):
@@ -204,7 +201,7 @@ def test_promote_winner_when_undecided(tmp_path):
 
 def test_promote_winner_when_treatment_wins(tmp_path):
     settings = _settings(tmp_path)
-    occurred_at = _recent_occurred_at()
+    occurred_at = f"{RECENT_DAY}T12:00:00Z"
     events = []
     recs = []
     exposures = []
@@ -1274,7 +1271,7 @@ def test_thompson_view_volume_max_when_floor_is_zero() -> None:
 
 def test_promote_and_resume_keep_thompson_fields(tmp_path):
     settings = _settings(tmp_path)
-    occurred_at = _recent_occurred_at()
+    occurred_at = f"{RECENT_DAY}T12:00:00Z"
     events = []
     recs = []
     exposures = []
@@ -1769,3 +1766,72 @@ def test_promote_winner_maps_writer_lock_errors(tmp_path, monkeypatch):
         lambda *_args, **_kwargs: (_ for _ in ()).throw(WriterLockBusyError("dataset writer lock busy")),
     )
     assert clear_promotion(settings, ExperimentStore(settings.output)) == "Writer lock is busy"
+
+
+def test_experiment_report_ignores_other_surfaces(tmp_path):
+    from cicerone.track.normalize import normalize_track
+    from cicerone.track.store import TrackStore
+
+    base = _settings(tmp_path, log_exposures=False)
+    settings = make_settings(
+        feature_config_path=str(REPO_FEATURES),
+        input=base.input,
+        output=base.output,
+        experiment=ExperimentSettings(
+            enabled=True,
+            id="exp-1",
+            primary_metric="ctr",
+            attribution="click",
+            variants=(
+                VariantSettings(name="control", traffic=0.5),
+                VariantSettings(name="treatment", traffic=0.5),
+            ),
+        ),
+        track={"enabled": True},
+    )
+    users = {"u1": "control", "u2": "treatment"}
+    _write_frames(
+        settings,
+        events=[{"user_id": "u1", "item_id": "i1", "event_type": "view", "quantity": 1}],
+        recs=[
+            {
+                "user_id": user,
+                "item_id": "i1",
+                "rank": 1,
+                "score": 1.0,
+                "source": "personalized",
+                VARIANT_COLUMN: variant,
+            }
+            for user, variant in users.items()
+        ],
+    )
+    now = pd.Timestamp.now(tz="UTC")
+
+    def _rows(surface: str, clicked: set[str]) -> list[dict]:
+        return [
+            normalize_track(
+                {
+                    "kind": kind,
+                    "user_id": user,
+                    "item_id": "i1",
+                    "rank": 1,
+                    "occurred_at": (now - pd.Timedelta(minutes=age)).isoformat(),
+                    "event_id": f"{kind}-{user}-{surface}",
+                    "experiment_id": "exp-1",
+                    "variant": variant,
+                    "surface": surface,
+                }
+            ).as_row()
+            for user, variant in users.items()
+            for kind, age in (("impression", 10), ("click", 9))
+            if kind == "impression" or user in clicked
+        ]
+
+    store = TrackStore(settings.output)
+    store.append_accepted_rows(_rows("recommendations", {"u1"}))
+    before = experiment_context(settings, ExperimentStore(settings.output))["report"]
+    store.append_accepted_rows([*_rows("popular", {"u2"}), *_rows("session", {"u2"})])
+    after = experiment_context(settings, ExperimentStore(settings.output))["report"]
+    (comparison,) = before.comparisons
+    assert (comparison.control.mean, comparison.treatment.mean) == (1.0, 0.0)
+    assert after == before

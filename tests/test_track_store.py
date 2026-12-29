@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from types import SimpleNamespace
@@ -8,17 +9,18 @@ from typing import Any, cast
 
 import pandas as pd
 import pytest
-from sqlalchemy import event, inspect, text
+from sqlalchemy import Column, event, inspect, text
 from sqlalchemy.exc import DataError, SQLAlchemyError
+from sqlalchemy.schema import CreateTable
 from support.db_tables import assert_mysql_engine_and_charset, stored_column_types
 from support.fakes import FakeLock, FenceCheck, patch_module_ref, raising
 from support.settings import local_output, sqlite_output
 
 from cicerone.config import ConfigError, IOSettings
-from cicerone.io.engines import quote_identifier
+from cicerone.io.engines import quote_identifier, store_table
 from cicerone.job_eval import persist_track_outputs, retrain_fence
 from cicerone.locks import WriteFence
-from cicerone.track.normalize import TrackNormalizeError, normalize_track
+from cicerone.track.normalize import TrackNormalizeError, normalize_track, recommendation_rows
 from cicerone.track.store import TrackStore
 
 
@@ -1185,6 +1187,7 @@ _TRACK_COLUMNS = [
     ("variant", "TEXT", True),
     ("experiment_id", "TEXT", True),
     ("generated_at", "TEXT", True),
+    ("surface", "TEXT", True),
 ]
 
 
@@ -1751,3 +1754,87 @@ def test_job_skips_eval_and_history_on_mariadb_with_one_warning(tmp_path, caplog
     warnings = [record for record in caplog.records if record.name == "cicerone.track.store_db"]
     assert len(warnings) == 1
     assert "aren't supported on MariaDB" in warnings[0].getMessage()
+
+
+def test_normalize_track_surface_defaults_and_rejects_unknown() -> None:
+    assert _row()["surface"] == "recommendations"
+    assert _row(surface=None)["surface"] == "recommendations"
+    assert _row(surface=" Popular ")["surface"] == "popular"
+    for unknown in ("banner", "", " "):
+        with pytest.raises(TrackNormalizeError, match=f"surface must be one of .* got '{unknown.strip()}'"):
+            _row(surface=unknown)
+
+
+def test_derived_event_id_separates_surfaces_and_keeps_older_ids() -> None:
+    plain = _row(event_id=None)["event_id"]
+    # Derived before rows had a surface.
+    assert plain == "aa032d24-94bd-56ad-a355-ec720a3f3b74"
+    assert _row(event_id=None, surface="recommendations")["event_id"] == plain
+    assert len({plain, *(_row(event_id=None, surface=s)["event_id"] for s in ("popular", "latest"))}) == 3
+
+
+def _create_track_table_without_surface(output) -> TrackStore:
+    old = TrackStore(output)
+    engine = old.backend.engine()
+    current = old.backend._track_table
+    before = store_table(
+        current.name,
+        *(
+            Column(c.name, c.type, primary_key=c.primary_key, nullable=c.nullable)
+            for c in list(current.c)[:-1]
+        ),
+    )
+    seed = {key: value for key, value in _row(event_id="seed").items() if key != "surface"}
+    with engine.begin() as conn:
+        conn.execute(CreateTable(before))
+        conn.execute(before.insert(), [seed])
+    return old
+
+
+def test_track_db_adds_the_surface_column_to_an_older_table(track_db_output) -> None:
+    old = _create_track_table_without_surface(track_db_output)
+    assert recommendation_rows(old.read_rows()) == old.read_rows()
+
+    store = TrackStore(track_db_output)
+    statements = _capture_statements(store)
+    assert len(store.append_accepted_rows([_row(surface="popular")])) == 1
+    assert len(store.append_accepted_rows([_row(event_id="imp-2")])) == 1
+    assert sum("ALTER TABLE" in sql for sql in statements) == 1
+    assert {row["event_id"]: row["surface"] for row in store.read_rows()} == {
+        "seed": None,
+        "imp-1": "popular",
+        "imp-2": "recommendations",
+    }
+    assert {row["event_id"] for row in recommendation_rows(store.read_rows())} == {"seed", "imp-2"}
+
+
+def test_track_db_concurrent_first_writes_survive_adding_the_column(track_db_output, monkeypatch) -> None:
+    from cicerone.io import db_store
+
+    _create_track_table_without_surface(track_db_output)
+    both_saw_it_missing = threading.Barrier(2, timeout=10)
+    real_inspect = db_store.inspect
+    first_looks: list[int] = []
+
+    class _Inspector:
+        def __init__(self, inner) -> None:
+            self.has_table = inner.has_table
+            self._inner = inner
+
+        def get_columns(self, table):
+            columns = self._inner.get_columns(table)
+            if threading.get_ident() not in first_looks:
+                first_looks.append(threading.get_ident())
+                both_saw_it_missing.wait()
+            return columns
+
+    monkeypatch.setattr(db_store, "inspect", lambda target: _Inspector(real_inspect(target)))
+    rows = [_row(event_id=f"race-{index}", surface="popular") for index in range(2)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        written = list(
+            pool.map(lambda row: len(TrackStore(track_db_output).append_accepted_rows([row])), rows)
+        )
+    assert written == [1, 1]
+    assert len(first_looks) == 2
+    surfaces = {row["event_id"]: row["surface"] for row in TrackStore(track_db_output).read_rows()}
+    assert surfaces == {"seed": None, "race-0": "popular", "race-1": "popular"}

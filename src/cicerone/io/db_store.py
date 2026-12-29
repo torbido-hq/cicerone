@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -42,6 +42,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.mysql import DATETIME, LONGBLOB
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.types import TypeEngine
 
 from cicerone.config.constants import DEFAULT_MAX_ARTIFACT_BYTES
 from cicerone.io.applied_events import DEFAULT_APPLIED_EVENTS_TABLE, applied_cutoff, chunked
@@ -144,17 +145,24 @@ def _db_manifest_newer(conn, table: str, started_at: str) -> bool:
 
 def _add_missing_manifest_columns(engine: Any, table: str, manifest: dict) -> None:
     # The table takes its columns from the first manifest; an incremental one adds keys a job manifest lacks.
+    add_missing_columns(
+        engine, table, {key: _manifest_column_type(key, value) for key, value in manifest.items()}
+    )
+
+
+def add_missing_columns(engine: Any, table: str, columns: Mapping[str, TypeEngine[Any]]) -> None:
+    """Add the nullable ``columns`` an existing table lacks; a missing table is left to its creator."""
     # Each ALTER runs in its own transaction, before the insert: DDL commits implicitly on MySQL.
     inspector = inspect(engine)
     if not inspector.has_table(table):
         return
     existing = {column["name"] for column in inspector.get_columns(table)}
-    for key, value in manifest.items():
+    for key, kind in columns.items():
         if key in existing:
             continue
-        column = sql_identifier(key, option="manifest key")
-        column_type = _manifest_column_type(key, value).compile(dialect=engine.dialect)
-        logger.info("Adding column %r to manifest table %r", column, table)
+        column = sql_identifier(key, option="column name")
+        column_type = kind.compile(dialect=engine.dialect)
+        logger.info("Adding column %r to table %r", column, table)
         try:
             with engine.begin() as conn:
                 conn.execute(
