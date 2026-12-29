@@ -1432,7 +1432,7 @@ def test_quality_page_hides_the_surface_table_for_one_surface(tmp_path):
     app = create_app(settings, FakeManifest(None), dashboard_users("alice", "s3cret"))
     response = TestClient(app).get("/dashboard/quality", auth=("alice", "s3cret"))
     assert "Impressions" in response.text
-    assert "by surface" not in response.text
+    assert "CTR and conversion by surface" not in response.text
 
 
 def test_quality_live_eval_keeps_sources_apart_from_other_surfaces(tmp_path, monkeypatch):

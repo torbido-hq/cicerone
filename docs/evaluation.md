@@ -46,8 +46,8 @@ Impressions require `rank >= 1`. Clicks may omit `rank`. Optional
 (idempotency).
 
 `surface` names the list the item was on: `recommendations` (the default when
-omitted), `popular`, `latest`, `similar` or `session`. Any other value is a
-400. `GET /popular`, `/latest`, `/similar/{item_id}` and
+omitted), `popular`, `latest`, `similar` or `session`. Any other value,
+blank included, is a 400. `GET /popular`, `/latest`, `/similar/{item_id}` and
 `POST /session/recommendations` return their `surface` next to
 `generated_at`; send both back with the impression and the click. A click
 matches only impressions from the same surface.

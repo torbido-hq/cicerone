@@ -86,7 +86,8 @@ manifest keys on `recommendation_runs`, `payload` on a hand-made experiment
 state table, and `surface` on a track table from before 0.9, at the first
 track write after the upgrade. Without the
 `ALTER` privilege (table ownership on Postgres) that write fails, so add the
-column first: `ALTER TABLE recommendation_track ADD COLUMN surface TEXT`. The job skips the eval
+column first: `ALTER TABLE recommendation_track ADD COLUMN surface TEXT`, with
+your `track_table` name if you set one. The job skips the eval
 report and history on MariaDB with a logged warning; experiment state isn't
 supported there and its writes fail with a server error, including during
 Thompson jobs. Requires MySQL 8.0 or later; CI tests 8.4. Track ingest, the

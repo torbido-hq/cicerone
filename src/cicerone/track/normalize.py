@@ -68,7 +68,8 @@ def _optional_str(raw: Mapping[str, Any], key: str) -> str | None:
 
 def track_surface(row: Mapping[str, Any]) -> str:
     """The list a row came from; rows written before surfaces existed came from recommendations."""
-    return (_optional_str(row, "surface") or SURFACE_RECOMMENDATIONS).lower()
+    surface = row.get("surface")
+    return SURFACE_RECOMMENDATIONS if surface is None else str(surface).strip().lower()
 
 
 def recommendation_rows(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
