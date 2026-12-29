@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 from pyarrow.lib import ArrowNotImplementedError, ArrowTypeError
 from sqlalchemy.dialects import postgresql
+from support.dates import RECENT_DAY
 from support.fakes import patch_module_ref, raising
 from support.settings import local_output, make_settings
 
@@ -858,13 +859,13 @@ def test_score_previous_run_served_eval(tmp_path) -> None:
                     "user_id": "alice",
                     "item_id": "ipa",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T04:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T04:00:00Z",
                     "event_id": "imp-a",
                 }
             ).as_row()
         ]
     )
-    store.append_history(recs, generated_at="2026-08-28T03:00:00+00:00")
+    store.append_history(recs, generated_at=f"{RECENT_DAY}T03:00:00+00:00")
     settings = make_settings(track={"enabled": True}, eval={"enabled": True}, output=output)
     events = pd.DataFrame(
         [
@@ -872,11 +873,11 @@ def test_score_previous_run_served_eval(tmp_path) -> None:
                 "user_id": "alice",
                 "item_id": "ipa",
                 "event_type": "purchase",
-                "occurred_at": "2026-08-28T12:00:00Z",
+                "occurred_at": f"{RECENT_DAY}T12:00:00Z",
             }
         ]
     )
-    track, served = _score_previous_run(settings, events, {"generated_at": "2026-08-28T03:00:00+00:00"})
+    track, served = _score_previous_run(settings, events, {"generated_at": f"{RECENT_DAY}T03:00:00+00:00"})
     assert track is not None
     assert track["overall"]["n_impressions"] == 1
     assert served is not None
@@ -924,7 +925,7 @@ def test_score_previous_run_assignment_overlay_on_caller_thread(tmp_path, monkey
                     "item_id": "ipa",
                     "rank": 1,
                     "variant": "control",
-                    "occurred_at": "2026-08-28T04:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T04:00:00Z",
                     "event_id": "imp-a",
                 }
             ).as_row()
@@ -958,11 +959,11 @@ def test_score_previous_run_assignment_overlay_on_caller_thread(tmp_path, monkey
                 "user_id": "alice",
                 "item_id": "ipa",
                 "event_type": "purchase",
-                "occurred_at": "2026-08-28T12:00:00Z",
+                "occurred_at": f"{RECENT_DAY}T12:00:00Z",
             }
         ]
     )
-    track, served = _score_previous_run(settings, events, {"generated_at": "2026-08-28T03:00:00+00:00"})
+    track, served = _score_previous_run(settings, events, {"generated_at": f"{RECENT_DAY}T03:00:00+00:00"})
     assert seen == [caller]
     assert track is not None
     assert served is not None
@@ -1006,7 +1007,7 @@ def test_score_previous_run_reraises_unexpected_overlay_error(tmp_path, monkeypa
                     "item_id": "ipa",
                     "rank": 1,
                     "variant": "control",
-                    "occurred_at": "2026-08-28T04:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T04:00:00Z",
                     "event_id": "imp-a",
                 }
             ).as_row()
@@ -1035,12 +1036,12 @@ def test_score_previous_run_reraises_unexpected_overlay_error(tmp_path, monkeypa
                 "user_id": "alice",
                 "item_id": "ipa",
                 "event_type": "purchase",
-                "occurred_at": "2026-08-28T12:00:00Z",
+                "occurred_at": f"{RECENT_DAY}T12:00:00Z",
             }
         ]
     )
     with pytest.raises(RuntimeError, match="state bug"):
-        _score_previous_run(settings, events, {"generated_at": "2026-08-28T03:00:00+00:00"})
+        _score_previous_run(settings, events, {"generated_at": f"{RECENT_DAY}T03:00:00+00:00"})
 
 
 def test_score_previous_run_empty_history(tmp_path) -> None:

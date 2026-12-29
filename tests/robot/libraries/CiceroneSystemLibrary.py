@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from robot.api import SkipExecution
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
+from support.dates import RECENT_DAY
 from support.postgres_defaults import resolve_test_database_url
 from support.system_db import OUTPUT_DB_TABLES, postgres_ready, reset_schema, seed_catalog
 from support.system_spec import (
@@ -74,7 +75,7 @@ def _conversion_event(user_id: str, item_id: str) -> pd.DataFrame:
                 "item_id": item_id,
                 "event_type": "purchase",
                 "quantity": 1,
-                "occurred_at": pd.Timestamp("2026-09-01T14:00:00Z"),
+                "occurred_at": pd.Timestamp(f"{RECENT_DAY}T14:00:00Z"),
             }
         ]
     )
@@ -334,7 +335,7 @@ class CiceroneSystemLibrary:
         assert items
         generated_at = body["generated_at"]
         first_item = str(items[0]["item_id"])
-        occurred = "2026-09-01T13:00:00Z"
+        occurred = f"{RECENT_DAY}T13:00:00Z"
         impressions = [
             {
                 "kind": "impression",
@@ -352,7 +353,7 @@ class CiceroneSystemLibrary:
             "user_id": user_id,
             "item_id": first_item,
             "rank": int(items[0]["rank"]),
-            "occurred_at": "2026-09-01T13:05:00Z",
+            "occurred_at": f"{RECENT_DAY}T13:05:00Z",
             "event_id": "sys-clk-1",
             "generated_at": generated_at,
         }
@@ -453,7 +454,7 @@ class CiceroneSystemLibrary:
                 "item_id": item_id,
                 "event_type": "purchase",
                 "quantity": 1,
-                "occurred_at": "2026-09-22T12:00:00Z",
+                "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                 "event_id": event_id,
             },
         )
