@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from support.dates import RECENT_DAY
 from support.fakes import FakeLock, FakePublisher, raising
 from support.settings import local_output, make_settings
 
@@ -3620,7 +3621,7 @@ def test_load_shared_eval_inputs_bounds_track_lookback(tmp_path, monkeypatch):
             promoted_variant=None,
             champion="control",
             challenger="treatment",
-            window_started_at="2026-09-04T00:00:00+00:00",
+            window_started_at=f"{RECENT_DAY}T00:00:00+00:00",
         )
     )
     recs = pd.DataFrame([{"user_id": "u1", "item_id": "i1", "rank": 1, "score": 1.0, "source": "popular"}])
@@ -3636,7 +3637,7 @@ def test_load_shared_eval_inputs_bounds_track_lookback(tmp_path, monkeypatch):
     since = seen.get("since")
     assert isinstance(since, str)
     bound = pd.Timestamp(since)
-    window = pd.Timestamp("2026-09-04T00:00:00+00:00")
+    window = pd.Timestamp(f"{RECENT_DAY}T00:00:00+00:00")
     floor = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=24 * 90)
     assert bound <= window - pd.Timedelta(hours=24)
     assert abs(bound - floor) < pd.Timedelta(minutes=1)
