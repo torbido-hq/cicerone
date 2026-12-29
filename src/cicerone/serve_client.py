@@ -178,12 +178,21 @@ class ServeClient:
         path = f"/similar/{urllib.parse.quote(str(item_id), safe='')}"
         return SimilarResponse.model_validate(self._request("GET", path, params=params))
 
-    def session(self, items: list[str]) -> SessionRecommendResponse:
+    def session(self, items: list[str], *, user_id: str | None = None) -> SessionRecommendResponse:
+        body: dict[str, Any] = {"items": items}
+        if user_id is not None:
+            body["user_id"] = user_id
         return SessionRecommendResponse.model_validate(
-            self._request("POST", "/session/recommendations", json_body={"items": items})
+            self._request("POST", "/session/recommendations", json_body=body)
         )
 
-    def track(self, payload: dict[str, Any] | list[dict[str, Any]]) -> TrackIngestResponse:
+    def track(
+        self, payload: dict[str, Any] | list[dict[str, Any]], *, surface: str | None = None
+    ) -> TrackIngestResponse:
+        """Send impressions or clicks; ``surface`` applies to every event that does not name its own."""
+        if surface is not None:
+            events = payload if isinstance(payload, list) else payload.get("events", [payload])
+            payload = [{**event, "surface": event.get("surface") or surface} for event in events]
         return TrackIngestResponse.model_validate(self._request("POST", "/track", json_body=payload))
 
     def _request(

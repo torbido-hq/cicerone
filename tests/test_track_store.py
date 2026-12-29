@@ -8,17 +8,18 @@ from typing import Any, cast
 
 import pandas as pd
 import pytest
-from sqlalchemy import event, inspect, text
+from sqlalchemy import Column, event, inspect, text
 from sqlalchemy.exc import DataError, SQLAlchemyError
+from sqlalchemy.schema import CreateTable
 from support.db_tables import assert_mysql_engine_and_charset, stored_column_types
 from support.fakes import FakeLock, FenceCheck, patch_module_ref, raising
 from support.settings import local_output, sqlite_output
 
 from cicerone.config import ConfigError, IOSettings
-from cicerone.io.engines import quote_identifier
+from cicerone.io.engines import quote_identifier, store_table
 from cicerone.job_eval import persist_track_outputs, retrain_fence
 from cicerone.locks import WriteFence
-from cicerone.track.normalize import TrackNormalizeError, normalize_track
+from cicerone.track.normalize import TrackNormalizeError, normalize_track, recommendation_rows
 from cicerone.track.store import TrackStore
 
 
@@ -1185,6 +1186,7 @@ _TRACK_COLUMNS = [
     ("variant", "TEXT", True),
     ("experiment_id", "TEXT", True),
     ("generated_at", "TEXT", True),
+    ("surface", "TEXT", True),
 ]
 
 
@@ -1744,3 +1746,49 @@ def test_job_skips_eval_and_history_on_mariadb_with_one_warning(tmp_path, caplog
     warnings = [record for record in caplog.records if record.name == "cicerone.track.store_db"]
     assert len(warnings) == 1
     assert "aren't supported on MariaDB" in warnings[0].getMessage()
+
+
+def test_normalize_track_surface_defaults_and_rejects_unknown() -> None:
+    assert _row()["surface"] == "recommendations"
+    assert _row(surface=None)["surface"] == "recommendations"
+    assert _row(surface=" Popular ")["surface"] == "popular"
+    with pytest.raises(TrackNormalizeError, match="surface must be one of .* got 'banner'"):
+        _row(surface="banner")
+
+
+def test_derived_event_id_separates_surfaces_and_keeps_older_ids() -> None:
+    plain = _row(event_id=None)["event_id"]
+    # Derived before rows had a surface.
+    assert plain == "aa032d24-94bd-56ad-a355-ec720a3f3b74"
+    assert _row(event_id=None, surface="recommendations")["event_id"] == plain
+    assert len({plain, *(_row(event_id=None, surface=s)["event_id"] for s in ("popular", "latest"))}) == 3
+
+
+def test_track_db_adds_the_surface_column_to_an_older_table(track_db_output) -> None:
+    old = TrackStore(track_db_output)
+    engine = old.backend.engine()
+    current = old.backend._track_table
+    before = store_table(
+        current.name,
+        *(
+            Column(c.name, c.type, primary_key=c.primary_key, nullable=c.nullable)
+            for c in list(current.c)[:-1]
+        ),
+    )
+    seed = {key: value for key, value in _row(event_id="seed").items() if key != "surface"}
+    with engine.begin() as conn:
+        conn.execute(CreateTable(before))
+        conn.execute(before.insert(), [seed])
+    assert recommendation_rows(old.read_rows()) == old.read_rows()
+
+    store = TrackStore(track_db_output)
+    statements = _capture_statements(store)
+    assert store.append_rows([_row(surface="popular")]) == 1
+    assert store.append_rows([_row(event_id="imp-2")]) == 1
+    assert sum("ALTER TABLE" in sql for sql in statements) == 1
+    assert {row["event_id"]: row["surface"] for row in store.read_rows()} == {
+        "seed": None,
+        "imp-1": "popular",
+        "imp-2": "recommendations",
+    }
+    assert {row["event_id"] for row in recommendation_rows(store.read_rows())} == {"seed", "imp-2"}

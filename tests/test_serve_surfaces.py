@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import generate_latest
-from support.fakes import FakeReader
+from support.fakes import FakeManifest, FakeReader
 from support.prometheus_metrics import metric_value
 from support.serve import items_df, recs_df, serve_feature_config, serve_settings
+from support.settings import local_output
 
 from cicerone.config.constants import DEFAULT_SERVE_MAX_K
 from cicerone.io.surfaces_reader import EmptySurfacesReader
 from cicerone.serve import create_app
+from cicerone.track.store import TrackStore
 
 
 class _Surfaces:
@@ -42,9 +45,9 @@ class _Surfaces:
         return
 
 
-def _app(**kwargs):
+def _app(settings=None, **kwargs):
     return create_app(
-        serve_settings(),
+        settings or serve_settings(),
         FakeReader(recs_df(), items_df()),
         feature_config=serve_feature_config(),
         surfaces=_Surfaces(),
@@ -210,3 +213,55 @@ def test_session_rejects_too_many_items():
         headers={"Authorization": "Bearer secret"},
     )
     assert response.status_code == 422
+
+
+_SURFACE_REQUESTS = [
+    ("popular", "GET", "/popular"),
+    ("latest", "GET", "/latest"),
+    ("similar", "GET", "/similar/i1"),
+    ("session", "POST", "/session/recommendations"),
+]
+
+
+_STAMP = "2026-08-28T03:00:00+00:00"
+
+
+def _serve_and_read_track(tmp_path, method, path, *, user_id, log_impressions=True, track=True):
+    output = local_output(tmp_path)
+    settings = serve_settings(output=output, track={"enabled": track}, serve_log_impressions=log_impressions)
+    user = {} if user_id is None else {"user_id": user_id}
+    request = {"params": user} if method == "GET" else {"json": {"items": ["i1"], **user}}
+    with TestClient(_app(settings, manifest_reader=FakeManifest({"generated_at": _STAMP}))) as client:
+        response = client.request(method, path, headers={"Authorization": "Bearer secret"}, **request)
+    assert response.status_code == 200
+    return response.json(), TrackStore(output).read_rows()
+
+
+@pytest.mark.parametrize(("surface", "method", "path"), _SURFACE_REQUESTS)
+def test_surface_logs_one_impression_per_returned_item(tmp_path, surface, method, path):
+    body, rows = _serve_and_read_track(tmp_path, method, path, user_id=" u9 ")
+    assert body["surface"] == surface
+    assert body["items"]
+    assert body["generated_at"] == _STAMP
+    assert [(row["item_id"], row["rank"]) for row in rows] == [
+        (item["item_id"], item["rank"]) for item in body["items"]
+    ]
+    assert {(row["kind"], row["user_id"], row["surface"], row["generated_at"]) for row in rows} == {
+        ("impression", "u9", surface, _STAMP)
+    }
+    assert {(row["variant"], row["experiment_id"]) for row in rows} == {(None, None)}
+
+
+@pytest.mark.parametrize(("surface", "method", "path"), _SURFACE_REQUESTS)
+@pytest.mark.parametrize("user_id", [None, "", " "])
+def test_surface_logs_nothing_without_a_user(tmp_path, surface, method, path, user_id):
+    body, rows = _serve_and_read_track(tmp_path, method, path, user_id=user_id)
+    assert body["surface"] == surface
+    assert rows == []
+
+
+@pytest.mark.parametrize(("surface", "method", "path"), _SURFACE_REQUESTS)
+def test_surface_logs_nothing_when_log_impressions_is_off(tmp_path, surface, method, path):
+    body, rows = _serve_and_read_track(tmp_path, method, path, user_id="u9", log_impressions=False)
+    assert body["surface"] == surface
+    assert rows == []

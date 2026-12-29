@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -25,6 +25,7 @@ from cicerone.config.constants import (
     DEFAULT_SERVE_ITEM_SCORES_LIMIT,
     DEFAULT_SERVE_ITEM_SCORES_MAX,
     DEFAULT_SERVE_MAX_K,
+    SURFACE_RECOMMENDATIONS,
     TRACK_KIND_IMPRESSION,
 )
 from cicerone.errors import OPTIONAL_STORE_READ_ERRORS, STORE_OPEN_ERRORS, try_load
@@ -87,6 +88,7 @@ from cicerone.serve_schemas import (
     RecommendationsBatchRequest,
     RecommendationsBatchResponse,
     RecommendationsResponse,
+    SurfaceItem,
 )
 from cicerone.track.normalize import NormalizedTrack
 from cicerone.track.routes import TRACK_INGEST, mount_track_routes
@@ -138,7 +140,8 @@ interaction events for micro-batch incremental updates (write-through to the
 same output store). See `docs/incremental-events.md`.
 
 When `[track]` is enabled, `POST /track` accepts recommendation impressions
-and clicks (not used for training). See `docs/evaluation.md`.
+and clicks (not used for training). `surface` names the list a row came from.
+See `docs/evaluation.md`.
 
 `GET /item-scores` returns catalog-wide popular/latest weights for search
 indexers. See `docs/search-weights.md`.
@@ -315,6 +318,40 @@ def create_app(
                 update_events_source_health(connected=False, lag=None)
             return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
+    def _log_impressions(
+        items: Sequence[RecommendationItem | SurfaceItem],
+        *,
+        user_id: str,
+        surface: str,
+        generated_at: str | None,
+        experiment_id: str | None = None,
+        variant: str | None = None,
+    ) -> None:
+        if not settings.serve.log_impressions or track_store is None or not items:
+            return
+        occurred = datetime.now(UTC)
+        rows = [
+            NormalizedTrack(
+                kind=TRACK_KIND_IMPRESSION,
+                user_id=user_id,
+                item_id=item.item_id,
+                rank=item.rank,
+                occurred_at=occurred,
+                event_id=str(uuid4()),
+                variant=variant,
+                experiment_id=experiment_id,
+                generated_at=generated_at,
+                surface=surface,
+            ).as_row()
+            for item in items
+        ]
+        submit_append(
+            partial(track_store.append_rows, rows),
+            kind="impression",
+            label="append serve impressions",
+            user_id=user_id,
+        )
+
     def _recommend_for_user(
         user_id: str,
         *,
@@ -370,44 +407,31 @@ def create_app(
                     label="append experiment exposure",
                     user_id=user_id,
                 )
-        if settings.serve.log_impressions and track_store is not None and not filtered.empty:
-            occurred = datetime.now(UTC)
-            rows = [
-                NormalizedTrack(
-                    kind=TRACK_KIND_IMPRESSION,
-                    user_id=user_id,
-                    item_id=str(row.item_id),
-                    rank=int(row.rank),
-                    occurred_at=occurred,
-                    event_id=str(uuid4()),
-                    variant=variant,
-                    experiment_id=experiment_id,
-                    generated_at=generated_at,
-                ).as_row()
-                for row in filtered.itertuples(index=False)
-            ]
-            submit_append(
-                partial(track_store.append_rows, rows),
-                kind="impression",
-                label="append serve impressions",
-                user_id=user_id,
+        items = [
+            RecommendationItem(
+                item_id=str(row.item_id),
+                rank=int(row.rank),
+                score=float(row.score),
+                source=str(row.source),
+                reasons=parse_reasons(getattr(row, "reasons", None)),
             )
+            for row in filtered.itertuples(index=False)
+        ]
+        _log_impressions(
+            items,
+            user_id=user_id,
+            surface=SURFACE_RECOMMENDATIONS,
+            generated_at=generated_at,
+            experiment_id=experiment_id,
+            variant=variant,
+        )
         return RecommendationsResponse(
             generated_at=generated_at,
             user_id=user_id,
             fallback=served.used_fallback,
             experiment_id=experiment_id,
             variant=variant,
-            items=[
-                RecommendationItem(
-                    item_id=str(row.item_id),
-                    rank=int(row.rank),
-                    score=float(row.score),
-                    source=str(row.source),
-                    reasons=parse_reasons(getattr(row, "reasons", None)),
-                )
-                for row in filtered.itertuples(index=False)
-            ],
+            items=items,
         )
 
     @app.get(
@@ -624,7 +648,13 @@ def create_app(
             "generated_at": generated_at_cache.get,
         }
 
-    mount_surface_routes(app, settings, surfaces=surfaces_reader, filter_ctx=_surface_filter_ctx)
+    mount_surface_routes(
+        app,
+        settings,
+        surfaces=surfaces_reader,
+        filter_ctx=_surface_filter_ctx,
+        log_impressions=_log_impressions,
+    )
 
     def custom_openapi() -> dict:
         if app.openapi_schema is not None:

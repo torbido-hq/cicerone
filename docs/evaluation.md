@@ -42,7 +42,16 @@ enabled = true
 `kind` is `impression` or `click` only. Send one row per item the host
 **rendered** (or a list / `{"events":[...]}`) — not one row per GET.
 Impressions require `rank >= 1`. Clicks may omit `rank`. Optional
-`variant`, `experiment_id`, `generated_at`, `event_id` (idempotency).
+`variant`, `experiment_id`, `generated_at`, `surface`, `event_id`
+(idempotency).
+
+`surface` names the list the item was on: `recommendations` (the default when
+omitted), `popular`, `latest`, `similar` or `session`. Any other value is a
+400. `GET /popular`, `/latest`, `/similar/{item_id}` and
+`POST /session/recommendations` return their `surface` next to
+`generated_at`; send both back with the impression and the click. A click
+matches only impressions from the same surface.
+
 On a MySQL output, an `event_id` over 255 characters or another text value
 over 65,535 UTF-8 bytes returns 400.
 Bodies larger than the configured limit return 413; the default is 1 MiB.
@@ -123,7 +132,16 @@ least `min_impressions` **users** (any `primary_metric`). It does not
 change the CTR formula and does not hide the Quality page.
 
 The job writes a compact `track_eval` report (overall, by rank, by `source`,
-by variant). The dashboard **Quality** page reads it.
+by variant, by surface). The dashboard **Quality** page reads it.
+
+**The headline covers `recommendations` only.** Overall CTR/CVR and the rank,
+source and variant slices leave out the other surfaces, so they stay
+comparable with 0.8. `by_surface` has impressions, clicks, CTR and CVR for
+each surface, and Quality shows it when there is more than one. Surfaces are
+attributed separately: one purchase can count once on each surface that showed
+the item. Experiments, Thompson allocation and production replay also read
+`recommendations` rows only. Jobs and dashboards older than 0.9 count every
+row, so upgrade them before sending or logging other surfaces.
 
 ## Auto-impressions
 
@@ -133,7 +151,10 @@ by variant). The dashboard **Quality** page reads it.
 On each `GET /recommendations/{user_id}` it writes one `kind=impression`
 row per **item in the HTTP response** (after filters / `limit`). That is
 a returned recommendation, not a browser render and not proof a shopper
-saw the item. Each row gets a new `uuid4` `event_id`. Writes run on one
+saw the item. The batch route does the same for each user. `GET /popular`,
+`/latest` and `/similar/{item_id}` log only when the request has `user_id`,
+and `POST /session/recommendations` only when its body does (a user or session
+id); without one nothing is logged. Each row gets a new `uuid4` `event_id`. Writes run on one
 serve append thread, drained at shutdown: the **200 can return before the
 track row exists**, and store errors are swallowed so GET still succeeds. When
 1000 appends are already pending, a request's rows are dropped instead of

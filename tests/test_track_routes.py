@@ -546,6 +546,7 @@ def test_get_log_impressions_when_enabled(tmp_path):
     assert {row["item_id"] for row in rows} == {item["item_id"] for item in body["items"]}
     assert all(row["user_id"] == "u1" for row in rows)
     assert [row["rank"] for row in rows] == [item["rank"] for item in body["items"]]
+    assert {row["surface"] for row in rows} == {"recommendations"}
 
 
 def test_get_log_impressions_retries_writer_lock_busy(tmp_path, monkeypatch):
@@ -644,3 +645,27 @@ def test_attach_track_ingest_openapi_noop_without_post():
     schema: dict = {"paths": {}}
     attach_ingest_openapi(schema, TRACK_INGEST)
     assert schema == {"paths": {}}
+
+
+def test_post_track_accepts_defaults_and_rejects_surface(tmp_path):
+    settings = _settings(tmp_path)
+    client = TestClient(create_app(settings, FakeReader(recs_df())))
+    headers = {"Authorization": "Bearer secret"}
+    events = [_impression(event_id="old"), _impression(event_id="new", surface="similar")]
+    assert client.post("/track", json=events, headers=headers).json()["accepted"] == 2
+    rejected = client.post("/track", json=_impression(event_id="bad", surface="banner"), headers=headers)
+    assert rejected.status_code == 400
+    assert "surface must be one of" in rejected.json()["detail"]
+    rows = TrackStore(settings.output).read_rows()
+    assert {row["event_id"]: row["surface"] for row in rows} == {"old": "recommendations", "new": "similar"}
+
+
+def test_batch_logs_impressions_as_recommendations(tmp_path):
+    settings = _settings(tmp_path, serve_log_impressions=True)
+    with TestClient(create_app(settings, FakeReader(recs_df()))) as client:
+        response = client.post(
+            "/recommendations/batch", json={"user_ids": ["u1"]}, headers={"Authorization": "Bearer secret"}
+        )
+    assert response.json()["users"][0]["items"]
+    rows = TrackStore(settings.output).read_rows()
+    assert {(row["user_id"], row["surface"]) for row in rows} == {("u1", "recommendations")}

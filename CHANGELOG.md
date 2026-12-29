@@ -37,6 +37,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Named surfaces on the serve API: `GET /popular`, `GET /latest`,
   `GET /similar/{item_id}`, and `POST /session/recommendations`. The job
   writes popular / latest / item-neighbor snapshots next to recommendations.
+- Track rows take an optional `surface` (`recommendations` when omitted,
+  `popular`, `latest`, `similar`, `session`). The named-surface routes return
+  it, and log impressions under `[serve].log_impressions` when the request has
+  a `user_id` (new on `POST /session/recommendations`). `track_eval` gains
+  `by_surface`, shown on Quality. Headline CTR, experiments and Thompson
+  count `recommendations` only. The first track write adds the `surface`
+  column to an existing db track table.
 - Job writes `__cold_start__` under priority and weighted RRF (popular-only)
   as well as blending, so serve fallback does not depend on the combiner.
 - Dashboard latest-run card shows catalog size, target users, user coverage,
@@ -92,7 +99,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `ServeClient` popular/latest/similar send `exclude_unavailable` and `user_id`.
 - Popular snapshots break distinct-user ties by event count, then `item_id`.
 - Job marks `partial_outputs` before the multi-file surface write so a mid-write failure is not reported as clean.
-- `POST /session/recommendations` accepts only an `items` list of item ids.
+- `POST /session/recommendations` accepts an `items` list of item ids and an optional `user_id`.
 - Serve keeps the last `item_scores` catalog when a refresh cannot read scores (I/O error, missing file or table after a load, or invalid values). Before the first successful load, missing data still serves empty.
 - Serve rejects `item_scores` catalogs with blank or duplicate `item_id`s or non-integral `n_users` and keeps the last valid cache.
 - `GET /item-scores` treats an empty-string `cursor` as a seek point instead of restarting the first page.

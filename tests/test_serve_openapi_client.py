@@ -275,6 +275,32 @@ def test_serve_client_surface_methods_serialize(monkeypatch):
     )
 
 
+def test_serve_client_session_user_and_track_surface(monkeypatch):
+    seen: list[object] = []
+
+    def fake_request(self, method, path, params=None, json_body=None):
+        del self, method, params
+        seen.append(json_body)
+        return {"accepted": 1, "event_ids": []} if path == "/track" else {"fallback": False, "items": []}
+
+    monkeypatch.setattr(ServeClient, "_request", fake_request)
+    client = ServeClient("http://example.test")
+    client.session(["i1"], user_id="u1")
+    client.track({"kind": "click"}, surface="popular")
+    client.track(
+        [{"kind": "click", "surface": None}, {"kind": "click", "surface": "latest"}], surface="popular"
+    )
+    client.track({"events": [{"kind": "click"}]}, surface="session")
+    client.track({"kind": "click"})
+    assert seen == [
+        {"items": ["i1"], "user_id": "u1"},
+        [{"surface": "popular", "kind": "click"}],
+        [{"surface": "popular", "kind": "click"}, {"surface": "latest", "kind": "click"}],
+        [{"surface": "session", "kind": "click"}],
+        {"kind": "click"},
+    ]
+
+
 def test_serve_client_sends_exclude_consumed(monkeypatch):
     seen: dict[str, object] = {}
 

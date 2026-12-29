@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from cicerone.config.constants import DEFAULT_SERVE_BATCH_USERS, DEFAULT_SERVE_MAX_K
+from cicerone.config.constants import DEFAULT_SERVE_BATCH_USERS, DEFAULT_SERVE_MAX_K, TRACK_SURFACES
 
 
 class HealthResponse(BaseModel):
@@ -216,6 +216,14 @@ class TrackEvent(BaseModel):
     variant: str | None = Field(default=None, description="Experiment variant when known")
     experiment_id: str | None = Field(default=None, description="Experiment id when known")
     generated_at: str | None = Field(default=None, description="Recommendation batch timestamp")
+    surface: str | None = Field(
+        default=None,
+        description=(
+            f"List the item was shown on: {', '.join(TRACK_SURFACES)}. "
+            "Send the surface from the response body; omitted means recommendations"
+        ),
+        examples=["popular"],
+    )
 
 
 class TrackIngestRequest(BaseModel):
@@ -249,6 +257,10 @@ class SurfaceItem(BaseModel):
 
 class SurfaceResponse(BaseModel):
     generated_at: str | None = None
+    surface: str | None = Field(
+        default=None,
+        description="Name of this list; send it back as surface on POST /track",
+    )
     items: list[SurfaceItem]
 
 
@@ -261,6 +273,13 @@ class SessionRecommendRequest(BaseModel):
         default_factory=list,
         max_length=DEFAULT_SERVE_MAX_K,
         description="Item ids in this anonymous session",
+    )
+    user_id: str | None = Field(
+        default=None,
+        description=(
+            "User or session id to log impressions under when [serve].log_impressions is on; "
+            "it does not change the list, and without it nothing is logged"
+        ),
     )
 
 

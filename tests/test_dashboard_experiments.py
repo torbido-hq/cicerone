@@ -1765,3 +1765,72 @@ def test_promote_winner_maps_writer_lock_errors(tmp_path, monkeypatch):
         lambda *_args, **_kwargs: (_ for _ in ()).throw(WriterLockBusyError("dataset writer lock busy")),
     )
     assert clear_promotion(settings, ExperimentStore(settings.output)) == "Writer lock is busy"
+
+
+def test_experiment_report_ignores_other_surfaces(tmp_path):
+    from cicerone.track.normalize import normalize_track
+    from cicerone.track.store import TrackStore
+
+    base = _settings(tmp_path, log_exposures=False)
+    settings = make_settings(
+        feature_config_path=str(REPO_FEATURES),
+        input=base.input,
+        output=base.output,
+        experiment=ExperimentSettings(
+            enabled=True,
+            id="exp-1",
+            primary_metric="ctr",
+            attribution="click",
+            variants=(
+                VariantSettings(name="control", traffic=0.5),
+                VariantSettings(name="treatment", traffic=0.5),
+            ),
+        ),
+        track={"enabled": True},
+    )
+    users = {"u1": "control", "u2": "treatment"}
+    _write_frames(
+        settings,
+        events=[{"user_id": "u1", "item_id": "i1", "event_type": "view", "quantity": 1}],
+        recs=[
+            {
+                "user_id": user,
+                "item_id": "i1",
+                "rank": 1,
+                "score": 1.0,
+                "source": "personalized",
+                VARIANT_COLUMN: variant,
+            }
+            for user, variant in users.items()
+        ],
+    )
+    now = pd.Timestamp.now(tz="UTC")
+
+    def _rows(surface: str, clicked: set[str]) -> list[dict]:
+        return [
+            normalize_track(
+                {
+                    "kind": kind,
+                    "user_id": user,
+                    "item_id": "i1",
+                    "rank": 1,
+                    "occurred_at": (now - pd.Timedelta(minutes=age)).isoformat(),
+                    "event_id": f"{kind}-{user}-{surface}",
+                    "experiment_id": "exp-1",
+                    "variant": variant,
+                    "surface": surface,
+                }
+            ).as_row()
+            for user, variant in users.items()
+            for kind, age in (("impression", 10), ("click", 9))
+            if kind == "impression" or user in clicked
+        ]
+
+    store = TrackStore(settings.output)
+    store.append_rows(_rows("recommendations", {"u1"}))
+    before = experiment_context(settings, ExperimentStore(settings.output))["report"]
+    store.append_rows([*_rows("popular", {"u2"}), *_rows("session", {"u2"})])
+    after = experiment_context(settings, ExperimentStore(settings.output))["report"]
+    (comparison,) = before.comparisons
+    assert (comparison.control.mean, comparison.treatment.mean) == (1.0, 0.0)
+    assert after == before

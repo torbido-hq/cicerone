@@ -1,3 +1,37 @@
+{% macro slice_table(dimension, slices) %}
+      <h3 class="text-sm font-medium text-slate-800 mb-2">By {{ dimension }}</h3>
+      <div class="overflow-x-auto mb-4">
+      <table class="w-full text-sm border-collapse">
+        <caption class="sr-only">CTR and conversion by {{ dimension }}</caption>
+        <thead>
+          <tr class="text-left text-slate-600 border-b border-slate-200">
+            <th scope="col" class="py-2 px-2">{{ dimension|capitalize }}</th>
+            <th scope="col" class="py-2 px-2">Impressions</th>
+            <th scope="col" class="py-2 px-2">Clicks</th>
+            <th scope="col" class="py-2 px-2">Conv click</th>
+            <th scope="col" class="py-2 px-2">Conv view</th>
+            <th scope="col" class="py-2 px-2">CTR</th>
+            <th scope="col" class="py-2 px-2">CVR click</th>
+            <th scope="col" class="py-2 px-2">CVR view</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for name, row in slices.items() %}
+          <tr class="border-b border-slate-100">
+            <th scope="row" class="py-2 px-2 text-left font-medium text-slate-800">{{ name }}</th>
+            <td class="py-2 px-2 text-slate-700">{{ row.n_impressions }}</td>
+            <td class="py-2 px-2 text-slate-700">{{ row.n_clicks }}</td>
+            <td class="py-2 px-2 text-slate-700">{{ row.n_conversions_click }}</td>
+            <td class="py-2 px-2 text-slate-700">{{ row.n_conversions_view }}</td>
+            <td class="py-2 px-2 text-slate-700">{{ row.ctr|as_percent }}</td>
+            <td class="py-2 px-2 text-slate-700">{{ row.cvr_click|as_percent }}</td>
+            <td class="py-2 px-2 text-slate-700">{{ row.cvr_view|as_percent }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+{% endmacro %}
 <!doctype html>
 <html lang="en" class="h-full bg-slate-50">
 <head>
@@ -61,39 +95,12 @@
         </div>
         <div><dt class="text-slate-600">CVR (view)</dt><dd class="font-medium text-slate-800">{{ track_eval.overall.cvr_view|as_percent }}</dd></div>
       </dl>
+      {% if track_eval.by_surface and track_eval.by_surface|length > 1 %}
+      {{ slice_table("surface", track_eval.by_surface) }}
+      <p class="mb-4 text-sm text-slate-600">The totals above and the tables below cover recommendations only.</p>
+      {% endif %}
       {% if track_eval.by_rank %}
-      <h3 class="text-sm font-medium text-slate-800 mb-2">By rank</h3>
-      <div class="overflow-x-auto mb-4">
-      <table class="w-full text-sm border-collapse">
-        <caption class="sr-only">CTR and conversion by rank</caption>
-        <thead>
-          <tr class="text-left text-slate-600 border-b border-slate-200">
-            <th scope="col" class="py-2 px-2">Rank</th>
-            <th scope="col" class="py-2 px-2">Impressions</th>
-            <th scope="col" class="py-2 px-2">Clicks</th>
-            <th scope="col" class="py-2 px-2">Conv click</th>
-            <th scope="col" class="py-2 px-2">Conv view</th>
-            <th scope="col" class="py-2 px-2">CTR</th>
-            <th scope="col" class="py-2 px-2">CVR click</th>
-            <th scope="col" class="py-2 px-2">CVR view</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for rank, row in track_eval.by_rank.items() %}
-          <tr class="border-b border-slate-100">
-            <th scope="row" class="py-2 px-2 text-left font-medium text-slate-800">{{ rank }}</th>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_impressions }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_clicks }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_conversions_click }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_conversions_view }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.ctr|as_percent }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.cvr_click|as_percent }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.cvr_view|as_percent }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      </div>
+      {{ slice_table("rank", track_eval.by_rank) }}
       {% if rank_curve_inverted %}
       <p class="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800" role="status">
         Rank CTR is not weakly decreasing. Later ranks beat earlier ones — check impression logging or the ranker.
@@ -101,72 +108,10 @@
       {% endif %}
       {% endif %}
       {% if track_eval.by_source %}
-      <h3 class="text-sm font-medium text-slate-800 mb-2">By source</h3>
-      <div class="overflow-x-auto mb-4">
-      <table class="w-full text-sm border-collapse">
-        <caption class="sr-only">CTR and conversion by source</caption>
-        <thead>
-          <tr class="text-left text-slate-600 border-b border-slate-200">
-            <th scope="col" class="py-2 px-2">Source</th>
-            <th scope="col" class="py-2 px-2">Impressions</th>
-            <th scope="col" class="py-2 px-2">Clicks</th>
-            <th scope="col" class="py-2 px-2">Conv click</th>
-            <th scope="col" class="py-2 px-2">Conv view</th>
-            <th scope="col" class="py-2 px-2">CTR</th>
-            <th scope="col" class="py-2 px-2">CVR click</th>
-            <th scope="col" class="py-2 px-2">CVR view</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for source, row in track_eval.by_source.items() %}
-          <tr class="border-b border-slate-100">
-            <th scope="row" class="py-2 px-2 text-left font-medium text-slate-800">{{ source }}</th>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_impressions }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_clicks }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_conversions_click }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_conversions_view }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.ctr|as_percent }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.cvr_click|as_percent }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.cvr_view|as_percent }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      </div>
+      {{ slice_table("source", track_eval.by_source) }}
       {% endif %}
       {% if track_eval.by_variant %}
-      <h3 class="text-sm font-medium text-slate-800 mb-2">By variant</h3>
-      <div class="overflow-x-auto mb-4">
-      <table class="w-full text-sm border-collapse">
-        <caption class="sr-only">CTR and conversion by variant</caption>
-        <thead>
-          <tr class="text-left text-slate-600 border-b border-slate-200">
-            <th scope="col" class="py-2 px-2">Variant</th>
-            <th scope="col" class="py-2 px-2">Impressions</th>
-            <th scope="col" class="py-2 px-2">Clicks</th>
-            <th scope="col" class="py-2 px-2">Conv click</th>
-            <th scope="col" class="py-2 px-2">Conv view</th>
-            <th scope="col" class="py-2 px-2">CTR</th>
-            <th scope="col" class="py-2 px-2">CVR click</th>
-            <th scope="col" class="py-2 px-2">CVR view</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for variant, row in track_eval.by_variant.items() %}
-          <tr class="border-b border-slate-100">
-            <th scope="row" class="py-2 px-2 text-left font-medium text-slate-800">{{ variant }}</th>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_impressions }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_clicks }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_conversions_click }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.n_conversions_view }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.ctr|as_percent }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.cvr_click|as_percent }}</td>
-            <td class="py-2 px-2 text-slate-700">{{ row.cvr_view|as_percent }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-      </div>
+      {{ slice_table("variant", track_eval.by_variant) }}
       {% endif %}
     </section>
     {% endif %}

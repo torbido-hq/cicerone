@@ -145,7 +145,10 @@ HINTS: dict[str, dict[str, str]] = {
         "docs": f"{_DOCS}/configuration/#serve",
     },
     "serve.log_impressions": {
-        "text": "Write one impression row per returned GET item. Not a browser render.",
+        "text": (
+            "Write one impression row per returned item, on the surface routes only when the "
+            "request names a user. Not a browser render."
+        ),
         "docs": f"{_DOCS}/evaluation/#auto-impressions",
     },
     "serve.auth_token": {"text": "Bearer token for GET /recommendations. Shown redacted."},
