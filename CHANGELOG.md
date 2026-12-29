@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.9.0] - 2026-09-11
+## [0.9.0] - 2026-12-29
 
 ### Added
 
@@ -74,6 +74,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Job-time Thompson samples Beta(1+s, 1+f) in-process instead of writing MABWiser's private `_imp` counts.
 - Online refresh still rewrites LightFM / popular lists when the sequential extra is missing. Only the sequential model is skipped.
 - `poll_input_bucket` with a `postgres` / `redis` lock requires `[job.trigger] poll_input_single_replica = true`; enable polling on one replica only.
+- The `db` events source refuses a Postgres JSON, JSONB, array, row or range
+  column among those it reads with a `ConfigError` when it starts. Python could
+  not place such ids on the cursor in database order, and deeply nested JSON
+  stopped polling.
 
 ### Fixed
 
