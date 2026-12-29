@@ -192,7 +192,10 @@ class ServeClient:
         """Send impressions or clicks; ``surface`` applies to every event that does not name its own."""
         if surface is not None:
             events = payload if isinstance(payload, list) else payload.get("events", [payload])
-            payload = [{**event, "surface": event.get("surface") or surface} for event in events]
+            payload = [
+                {**event, "surface": surface if event.get("surface") is None else event["surface"]}
+                for event in events
+            ]
         return TrackIngestResponse.model_validate(self._request("POST", "/track", json_body=payload))
 
     def _request(

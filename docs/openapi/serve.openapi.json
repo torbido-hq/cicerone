@@ -737,19 +737,13 @@
             "type": "array"
           },
           "surface": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "description": "Name of this list; send it back as surface on POST /track",
-            "title": "Surface"
+            "title": "Surface",
+            "type": "string"
           }
         },
         "required": [
+          "surface",
           "items",
           "fallback"
         ],
@@ -801,19 +795,13 @@
             "type": "array"
           },
           "surface": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "description": "Name of this list; send it back as surface on POST /track",
-            "title": "Surface"
+            "title": "Surface",
+            "type": "string"
           }
         },
         "required": [
+          "surface",
           "items",
           "item_id"
         ],
@@ -924,19 +912,13 @@
             "type": "array"
           },
           "surface": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "description": "Name of this list; send it back as surface on POST /track",
-            "title": "Surface"
+            "title": "Surface",
+            "type": "string"
           }
         },
         "required": [
+          "surface",
           "items"
         ],
         "title": "SurfaceResponse",

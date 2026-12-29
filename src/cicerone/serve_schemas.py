@@ -257,10 +257,7 @@ class SurfaceItem(BaseModel):
 
 class SurfaceResponse(BaseModel):
     generated_at: str | None = None
-    surface: str | None = Field(
-        default=None,
-        description="Name of this list; send it back as surface on POST /track",
-    )
+    surface: str = Field(description="Name of this list; send it back as surface on POST /track")
     items: list[SurfaceItem]
 
 

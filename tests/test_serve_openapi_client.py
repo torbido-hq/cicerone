@@ -232,16 +232,17 @@ def test_serve_client_surface_methods_serialize(monkeypatch):
         del self
         seen.append((method, path, params, json_body))
         if path.startswith("/similar/"):
-            return {"item_id": "i1", "items": []}
+            return {"item_id": "i1", "surface": "similar", "items": []}
         if path == "/recommendations/batch":
             return {"users": []}
         if method == "POST":
-            return {"fallback": False, "items": []}
-        return {"items": []}
+            return {"fallback": False, "surface": "session", "items": []}
+        return {"surface": path.removeprefix("/"), "items": []}
 
     monkeypatch.setattr(ServeClient, "_request", fake_request)
     client = ServeClient("http://example.test")
-    client.popular(limit=5, category="beer", exclude_unavailable=False, user_id="u1")
+    popular = client.popular(limit=5, category="beer", exclude_unavailable=False, user_id="u1")
+    assert popular.surface == "popular"
     client.latest(limit=3, category="wine", exclude_unavailable=True, user_id="u2")
     client.similar("i 1", limit=2, exclude_unavailable=False, user_id="u3")
     client.session(["i1", "i2"])
@@ -281,7 +282,9 @@ def test_serve_client_session_user_and_track_surface(monkeypatch):
     def fake_request(self, method, path, params=None, json_body=None):
         del self, method, params
         seen.append(json_body)
-        return {"accepted": 1, "event_ids": []} if path == "/track" else {"fallback": False, "items": []}
+        if path == "/track":
+            return {"accepted": 1, "event_ids": []}
+        return {"fallback": False, "surface": "session", "items": []}
 
     monkeypatch.setattr(ServeClient, "_request", fake_request)
     client = ServeClient("http://example.test")
@@ -291,12 +294,14 @@ def test_serve_client_session_user_and_track_surface(monkeypatch):
         [{"kind": "click", "surface": None}, {"kind": "click", "surface": "latest"}], surface="popular"
     )
     client.track({"events": [{"kind": "click"}]}, surface="session")
+    client.track({"kind": "click", "surface": ""}, surface="popular")
     client.track({"kind": "click"})
     assert seen == [
         {"items": ["i1"], "user_id": "u1"},
         [{"surface": "popular", "kind": "click"}],
         [{"surface": "popular", "kind": "click"}, {"surface": "latest", "kind": "click"}],
         [{"surface": "session", "kind": "click"}],
+        [{"surface": "", "kind": "click"}],
         {"kind": "click"},
     ]
 

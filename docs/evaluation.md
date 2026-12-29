@@ -141,7 +141,8 @@ each surface, and Quality shows it when there is more than one. Surfaces are
 attributed separately: one purchase can count once on each surface that showed
 the item. Experiments, Thompson allocation and production replay also read
 `recommendations` rows only. Jobs and dashboards older than 0.9 count every
-row, so upgrade them before sending or logging other surfaces.
+row, and older serve replicas store any `surface` as a recommendation, so
+upgrade all of them before sending or logging other surfaces.
 
 ## Auto-impressions
 
