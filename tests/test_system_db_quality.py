@@ -13,6 +13,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from sqlalchemy.engine import Engine
+from support.dates import RECENT_DAY
 from support.system_db import (
     DASHBOARD_AUTH,
     SERVE_HEADERS,
@@ -66,7 +67,7 @@ def test_system_track_eval_quality_loop(quality_system: QualitySystem) -> None:
     assert items
     generated_at = body["generated_at"]
     first_item = str(items[0]["item_id"])
-    occurred = "2026-09-01T13:00:00Z"
+    occurred = f"{RECENT_DAY}T13:00:00Z"
     impressions = [
         {
             "kind": "impression",
@@ -84,7 +85,7 @@ def test_system_track_eval_quality_loop(quality_system: QualitySystem) -> None:
         "user_id": "u1",
         "item_id": first_item,
         "rank": int(items[0]["rank"]),
-        "occurred_at": "2026-09-01T13:05:00Z",
+        "occurred_at": f"{RECENT_DAY}T13:05:00Z",
         "event_id": "sys-clk-1",
         "generated_at": generated_at,
     }
@@ -99,7 +100,7 @@ def test_system_track_eval_quality_loop(quality_system: QualitySystem) -> None:
                 "item_id": first_item,
                 "event_type": "purchase",
                 "quantity": 1,
-                "occurred_at": pd.Timestamp("2026-09-01T14:00:00Z"),
+                "occurred_at": pd.Timestamp(f"{RECENT_DAY}T14:00:00Z"),
             }
         ]
     )

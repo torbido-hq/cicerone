@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from sqlalchemy import create_engine
+from support.dates import RECENT_DAY
 from support.fakes import FakeLock, FakeManifest, raising
 from support.settings import local_output, make_settings
 
@@ -18,10 +19,6 @@ from cicerone.experiment.store import ExperimentStore, experiment_state
 from cicerone.io.recommendation_schema import VARIANT_COLUMN
 
 REPO_FEATURES = Path(__file__).resolve().parents[1] / "config" / "features.toml"
-
-
-def _recent_occurred_at() -> str:
-    return (pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _settings(tmp_path, **experiment_overrides):
@@ -97,7 +94,7 @@ def test_promote_winner_when_undecided(tmp_path):
 
 def test_promote_winner_when_treatment_wins(tmp_path):
     settings = _settings(tmp_path)
-    occurred_at = _recent_occurred_at()
+    occurred_at = f"{RECENT_DAY}T12:00:00Z"
     events = []
     recs = []
     exposures = []
@@ -1167,7 +1164,7 @@ def test_thompson_view_volume_max_when_floor_is_zero() -> None:
 
 def test_promote_and_resume_keep_thompson_fields(tmp_path):
     settings = _settings(tmp_path)
-    occurred_at = _recent_occurred_at()
+    occurred_at = f"{RECENT_DAY}T12:00:00Z"
     events = []
     recs = []
     exposures = []
