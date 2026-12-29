@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { articleHrefFromFilename, parseFrontmatter } from './articles.mjs';
@@ -60,13 +61,20 @@ export function mergeLastmods(...maps) {
 	return lastmods;
 }
 
+function gitLastmod(dir, name) {
+	const committed = execFileSync('git', ['log', '-1', '--format=%cI', '--', name], {
+		cwd: dir,
+		encoding: 'utf8',
+	}).trim();
+	return committed ? new Date(committed) : undefined;
+}
+
 export function docsSitemapLastmods(docsDir, { site = 'https://cicerone.dev' } = {}) {
 	const lastmods = new Map();
 	if (!existsSync(docsDir)) return lastmods;
 	for (const [name, path] of DOC_SITEMAP_PAGES) {
-		const file = join(docsDir, name);
-		if (!existsSync(file)) continue;
-		lastmods.set(new URL(path, site).href, statSync(file).mtime);
+		const lastmod = gitLastmod(docsDir, name);
+		if (lastmod) lastmods.set(new URL(path, site).href, lastmod);
 	}
 	return lastmods;
 }

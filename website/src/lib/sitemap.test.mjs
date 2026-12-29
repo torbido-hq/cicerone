@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +14,9 @@ import {
 	frontmatterLastmod,
 	mergeLastmods,
 } from './sitemap.mjs';
+
+// Set inside git hooks; they would point the temporary repositories below at the real one.
+for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE']) delete process.env[name];
 
 test('frontmatterLastmod prefers lastUpdated over date', () => {
 	const published = new Date('2026-08-20T00:00:00.000Z');
@@ -62,13 +66,38 @@ test('applySitemapLastmod copies lastmod onto a matching item', () => {
 	});
 });
 
-test('docsSitemapLastmods stamps how-it-works from file mtime', () => {
+test('docsSitemapLastmods stamps each doc from its own last commit', () => {
+	const dir = mkdtempSync(join(tmpdir(), 'cicerone-docs-'));
+	const git = (args, date) =>
+		execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+			cwd: dir,
+			env: { ...process.env, GIT_COMMITTER_DATE: date },
+		});
+	const commit = (name, date) => {
+		writeFileSync(join(dir, name), `# ${date}\n`);
+		git(['add', name]);
+		git(['-c', 'commit.gpgsign=false', 'commit', '-qm', name], date);
+	};
+	git(['init', '-q']);
+	commit('how-it-works.md', '2026-08-01T10:00:00Z');
+	commit('how-it-works.md', '2026-08-20T10:00:00Z');
+	commit('tutorial.md', '2026-08-24T10:00:00Z');
+	writeFileSync(join(dir, 'architecture.md'), '# Not committed\n');
+
+	const lastmods = docsSitemapLastmods(dir);
+	assert.deepEqual(
+		[...lastmods].map(([url, date]) => [url, date.toISOString()]),
+		[
+			['https://cicerone.dev/how-it-works/', '2026-08-20T10:00:00.000Z'],
+			['https://cicerone.dev/tutorial/', '2026-08-24T10:00:00.000Z'],
+		],
+	);
+});
+
+test('docsSitemapLastmods fails when git cannot read the history', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'cicerone-docs-'));
 	writeFileSync(join(dir, 'how-it-works.md'), '# How\n');
-	const lastmods = docsSitemapLastmods(dir);
-	const lastmod = lastmods.get('https://cicerone.dev/how-it-works/');
-	assert.ok(lastmod instanceof Date);
-	assert.equal(lastmods.has('https://cicerone.dev/tutorial/'), false);
+	assert.throws(() => docsSitemapLastmods(dir), /git log/);
 });
 
 test('mergeLastmods prefers later maps', () => {

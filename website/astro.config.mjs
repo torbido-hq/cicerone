@@ -188,43 +188,7 @@ export default defineConfig({
 				},
 				{
 					tag: 'meta',
-					attrs: {
-						property: 'og:image',
-						content: 'https://cicerone.dev/images/docs/dashboard.png',
-					},
-				},
-				{
-					tag: 'meta',
-					attrs: {
-						property: 'og:image:alt',
-						content: 'Cicerone recommendation job status dashboard',
-					},
-				},
-				{
-					tag: 'meta',
 					attrs: { name: 'twitter:card', content: 'summary_large_image' },
-				},
-				{
-					tag: 'meta',
-					attrs: {
-						name: 'twitter:image',
-						content: 'https://cicerone.dev/images/docs/dashboard.png',
-					},
-				},
-				{
-					tag: 'meta',
-					attrs: {
-						name: 'twitter:image:alt',
-						content: 'Cicerone recommendation job status dashboard',
-					},
-				},
-				{
-					tag: 'meta',
-					attrs: { property: 'og:image:width', content: '1920' },
-				},
-				{
-					tag: 'meta',
-					attrs: { property: 'og:image:height', content: '1080' },
 				},
 				{
 					tag: 'link',
