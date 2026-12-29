@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from support.dates import RECENT_DAY
-from support.fakes import FakeManifest
+from support.fakes import FakeManifest, raising
 from support.settings import local_output, make_settings, sqlite_output
 from support.system_spec import dashboard_users
 
@@ -225,11 +225,10 @@ def test_quality_live_eval_error_falls_back_to_empty(tmp_path, monkeypatch):
             ).as_row()
         ]
     )
-    monkeypatch.setattr(
-        "cicerone.dashboard_quality.evaluate_tracking",
-        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("eval failed")),
-    )
+    failing_eval = raising(ValueError("eval failed"))
+    monkeypatch.setattr("cicerone.dashboard_quality.evaluate_tracking", failing_eval)
     context = quality_context(settings)
+    assert failing_eval.calls == 1
     assert context["empty_track"] is True
     assert context["track_eval"] is None
 
