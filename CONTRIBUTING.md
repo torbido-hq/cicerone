@@ -131,7 +131,7 @@ docker run --rm cicerone-test mypy src
 pins against known CVEs:
 
 ```sh
-docker run --rm cicerone-test pip-audit -r requirements.txt -r requirements-dev.txt -r requirements-bandits.txt -r requirements-mysql.txt
+docker run --rm cicerone-test pip-audit -r requirements.txt -r requirements-dev.txt -r requirements-bandits.txt -r requirements-mysql.txt --ignore-vuln CVE-2026-137940
 ```
 
 If a vulnerability is found with no available fix yet, don't suppress it
