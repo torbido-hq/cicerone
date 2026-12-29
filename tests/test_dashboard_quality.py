@@ -5,6 +5,7 @@ import re
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from support.dates import RECENT_DAY
 from support.fakes import FakeManifest
 from support.settings import local_output, make_settings, sqlite_output
 from support.system_spec import dashboard_users
@@ -120,7 +121,7 @@ def test_quality_page_live_metrics_from_track_rows(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-1",
                 }
             ).as_row()
@@ -157,7 +158,7 @@ def test_quality_live_label_when_stored_eval_lacks_track_eval(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-live-fallback",
                 }
             ).as_row()
@@ -189,7 +190,7 @@ def test_quality_context_propagates_unexpected_eval_errors(tmp_path, monkeypatch
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                 }
             ).as_row()
         ]
@@ -219,7 +220,7 @@ def test_quality_live_eval_error_falls_back_to_empty(tmp_path, monkeypatch):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                 }
             ).as_row()
         ]
@@ -260,7 +261,7 @@ def test_quality_live_eval_pushes_conversion_event_types(tmp_path, monkeypatch):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-types",
                 }
             ).as_row()
@@ -291,7 +292,7 @@ def test_quality_live_eval_conversion_load_error_still_scores(tmp_path, monkeypa
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-live",
                 }
             ).as_row()
@@ -461,7 +462,7 @@ def test_quality_context_clears_error_when_live_track_succeeds(tmp_path, monkeyp
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-live",
                 }
             ).as_row()
@@ -492,7 +493,7 @@ def test_quality_live_eval_with_conversions(tmp_path):
                 "item_id": "i1",
                 "event_type": "purchase",
                 "quantity": 1,
-                "occurred_at": "2026-08-28T13:00:00Z",
+                "occurred_at": f"{RECENT_DAY}T13:00:00Z",
             }
         ]
     ).to_parquet(tmp_path / "events.parquet", index=False)
@@ -504,7 +505,7 @@ def test_quality_live_eval_with_conversions(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-conv",
                 }
             ).as_row()
@@ -522,7 +523,7 @@ def test_quality_live_eval_joins_history_when_current_recs_missing(tmp_path):
     from cicerone.track.normalize import normalize_track
 
     settings = _settings(tmp_path, track={"enabled": True})
-    stamp = "2026-08-28T03:00:00+00:00"
+    stamp = f"{RECENT_DAY}T03:00:00+00:00"
     store = TrackStore(settings.output)
     store.append_rows(
         [
@@ -532,7 +533,7 @@ def test_quality_live_eval_joins_history_when_current_recs_missing(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "generated_at": stamp,
                     "event_id": "imp-hist",
                 }
@@ -555,7 +556,7 @@ def test_quality_live_eval_concats_history_with_current_recs(tmp_path):
     from cicerone.track.normalize import normalize_track
 
     settings = _settings(tmp_path, track={"enabled": True})
-    stamp = "2026-08-28T03:00:00+00:00"
+    stamp = f"{RECENT_DAY}T03:00:00+00:00"
     store = TrackStore(settings.output)
     store.append_rows(
         [
@@ -565,7 +566,7 @@ def test_quality_live_eval_concats_history_with_current_recs(tmp_path):
                     "user_id": "u1",
                     "item_id": "hist-item",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "generated_at": stamp,
                     "event_id": "imp-hist-concat",
                 }
@@ -615,8 +616,8 @@ def test_quality_live_eval_loads_recommendations_for_tracked_users(tmp_path, mon
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
-                    "generated_at": "2026-08-28T03:00:00+00:00",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
+                    "generated_at": f"{RECENT_DAY}T03:00:00+00:00",
                     "event_id": "imp-window",
                 }
             ).as_row(),
@@ -626,8 +627,8 @@ def test_quality_live_eval_loads_recommendations_for_tracked_users(tmp_path, mon
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:05:00Z",
-                    "generated_at": "2026-08-28T03:00:00+00:00",
+                    "occurred_at": f"{RECENT_DAY}T12:05:00Z",
+                    "generated_at": f"{RECENT_DAY}T03:00:00+00:00",
                     "event_id": "imp-window-2",
                 }
             ).as_row(),
@@ -653,8 +654,8 @@ def test_quality_live_eval_history_error_keeps_current_recs(tmp_path, monkeypatc
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
-                    "generated_at": "2026-08-28T03:00:00+00:00",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
+                    "generated_at": f"{RECENT_DAY}T03:00:00+00:00",
                     "event_id": "imp-keep-recs",
                 }
             ).as_row()
@@ -948,7 +949,7 @@ def test_quality_live_track_replay_delta_skips_current_manifest(tmp_path):
                     "user_id": "u1",
                     "item_id": "i1",
                     "rank": 1,
-                    "occurred_at": "2026-08-28T12:00:00Z",
+                    "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                     "event_id": "imp-live-delta",
                 }
             ).as_row()
