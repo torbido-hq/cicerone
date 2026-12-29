@@ -454,7 +454,7 @@ class CiceroneSystemLibrary:
                 "item_id": item_id,
                 "event_type": "purchase",
                 "quantity": 1,
-                "occurred_at": "2026-09-22T12:00:00Z",
+                "occurred_at": f"{RECENT_DAY}T12:00:00Z",
                 "event_id": event_id,
             },
         )
