@@ -10,12 +10,12 @@ from support.serve import items_df, recs_df, serve_feature_config, serve_setting
 from support.settings import local_output
 
 from cicerone.config.constants import DEFAULT_SERVE_MAX_K
-from cicerone.io.surfaces_reader import EmptySurfacesReader
+from cicerone.io.surfaces_reader import EmptySurfacesReader, SurfacesReader
 from cicerone.serve import create_app
 from cicerone.track.store import TrackStore
 
 
-class _Surfaces:
+class _Surfaces(SurfacesReader):
     def __init__(self) -> None:
         self.popular = pd.DataFrame(
             [

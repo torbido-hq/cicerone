@@ -843,7 +843,7 @@ def test_experiment_context_ctr_from_track_rows(tmp_path):
             },
         ],
     )
-    TrackStore(base.output).append_rows(
+    TrackStore(base.output).append_accepted_rows(
         [
             normalize_track(
                 {
@@ -959,7 +959,7 @@ def test_experiment_context_drops_exposures_outside_track_window(tmp_path):
             ),
         ],
     )
-    TrackStore(settings.output).append_rows(
+    TrackStore(settings.output).append_accepted_rows(
         [
             normalize_track(
                 {
@@ -1013,7 +1013,7 @@ def test_experiment_context_skips_other_experiment_track_rows(tmp_path, monkeypa
             }
         ],
     )
-    TrackStore(base.output).append_rows(
+    TrackStore(base.output).append_accepted_rows(
         [_impression(f"old-{i}", f"imp-old-{i}", "exp-old") for i in range(100)]
         + [_impression("u1", "imp-now", "exp-1"), _impression("u-bare", "imp-bare")]
     )
@@ -1706,7 +1706,8 @@ def test_fixed_promote_and_unpromote_refuse_when_state_read_fails(tmp_path, monk
 def test_promote_winner_reads_state_under_writer_lock(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
-    from cicerone.locks import WriteFence, writer_lock_held_here
+    from cicerone.locks import WriteFence
+    from cicerone.locks.hold import writer_lock_held_here
 
     settings = _settings(tmp_path, log_exposures=False)
     seen = {"held": False}
@@ -1827,9 +1828,9 @@ def test_experiment_report_ignores_other_surfaces(tmp_path):
         ]
 
     store = TrackStore(settings.output)
-    store.append_rows(_rows("recommendations", {"u1"}))
+    store.append_accepted_rows(_rows("recommendations", {"u1"}))
     before = experiment_context(settings, ExperimentStore(settings.output))["report"]
-    store.append_rows([*_rows("popular", {"u2"}), *_rows("session", {"u2"})])
+    store.append_accepted_rows([*_rows("popular", {"u2"}), *_rows("session", {"u2"})])
     after = experiment_context(settings, ExperimentStore(settings.output))["report"]
     (comparison,) = before.comparisons
     assert (comparison.control.mean, comparison.treatment.mean) == (1.0, 0.0)
