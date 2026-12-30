@@ -62,7 +62,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   commit together. Local files are staged in exclusive temp files and swapped
   in together, restoring the originals if a swap fails. Track and exposure
   logs are streamed. A track or exposure line that is not a user row is
-  refused. Stored ids are matched after trimming. Object-store output is
+  refused. Stored ids are matched exactly after trimming, on SQLite, Postgres
+  and MySQL. Object-store output is
   refused. Catalog users and events stay.
 
 ### Changed
