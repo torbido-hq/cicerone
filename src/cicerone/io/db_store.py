@@ -44,7 +44,7 @@ from sqlalchemy.dialects.mysql import DATETIME, LONGBLOB
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.types import TypeEngine
 
-from cicerone.config.constants import DEFAULT_MAX_ARTIFACT_BYTES
+from cicerone.config.constants import DEFAULT_MAX_ARTIFACT_BYTES, MYSQL_KEY_CHARS
 from cicerone.io.applied_events import DEFAULT_APPLIED_EVENTS_TABLE, applied_cutoff, chunked
 from cicerone.io.base import manifest_newer
 from cicerone.io.db_errors import MISSING_TABLE_ERRORS, is_missing_column_error
@@ -226,6 +226,22 @@ def _clear_table_for_replace(conn: Connection, table: str) -> None:
         except SQLAlchemyError:
             savepoint.rollback()
     conn.execute(text(f"DELETE FROM {quoted}"))
+
+
+def _hashed_index_name(prefix: str, table: str) -> str:
+    # Hashed so a long table name still gives an index name within MySQL's 64 characters.
+    return f"{prefix}_{hashlib.sha256(table.encode()).hexdigest()[:16]}"
+
+
+def _neighbors_index(table: str) -> Index:
+    neighbors = Table(table, MetaData(), Column("item_id", Text), Column("rank", BigInteger))
+    return Index(
+        _hashed_index_name("ix_item_rank", table),
+        neighbors.c.item_id,
+        neighbors.c.rank,
+        # pandas creates item_id as TEXT, which MySQL indexes only by prefix.
+        mysql_length={"item_id": MYSQL_KEY_CHARS},
+    )
 
 
 def _missing_item_scores_columns(conn: Connection, table: str) -> list[str]:
@@ -470,8 +486,7 @@ class DatabaseOutputSink:
             Column("recommendations_table", String(64), primary_key=True),
             Column("event_key", String(64), primary_key=True),
             Column("applied_at", String(64), nullable=False),
-            # Hashed so a long table name still gives an index name within MySQL's 64 characters.
-            Index(f"ix_applied_at_{hashlib.sha256(name.encode()).hexdigest()[:16]}", "applied_at"),
+            Index(_hashed_index_name("ix_applied_at", name), "applied_at"),
         )
 
     def _create_applied_events_table(self) -> None:
@@ -810,12 +825,7 @@ class DatabaseOutputSink:
                 if not frame.empty:
                     self._append_frame(conn, table, frame)
                     if table == neighbors_table:
-                        index = quote_identifier(conn, f"{table}_item_rank_idx")
-                        conn.execute(
-                            text(
-                                f"CREATE INDEX IF NOT EXISTS {index} "
-                                f"ON {quote_identifier(conn, table)} "
-                                f"({quote_identifier(conn, 'item_id')}, {quote_identifier(conn, 'rank')})"
-                            )
-                        )
+                        # On MySQL, CREATE INDEX commits the rows written so far.
+                        self._fence.ensure()
+                        _neighbors_index(table).create(conn, checkfirst=True)
                 self._fence.ensure()

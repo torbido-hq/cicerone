@@ -62,8 +62,9 @@ write tables, each renamed by the `[output.options]` key in brackets:
 `recommendation_track` (`track_table`), `recommendation_eval`
 (`eval_table`) and `recommendation_history` (`history_table`).
 
-The db events source supports Postgres and SQLite, not MySQL. The track, eval,
-history, experiment-state and exposures tables also support MySQL: install
+The db events source supports Postgres and SQLite, not MySQL. The popular,
+latest, neighbors, track, eval, history, experiment-state and exposures tables
+also support MySQL: install
 `pip install 'cicerone-recommender[mysql]'` (or `requirements-mysql.txt`) and
 use `database_url = "mysql+pymysql://user:password@host:3306/db?ssl_ca=/path/to/ca.pem"`.
 `ssl_ca` turns on TLS and verifies the server's certificate and host name;

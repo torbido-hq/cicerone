@@ -105,7 +105,17 @@ def clean_schema(db_engine: Engine) -> Iterator[None]:
     reset_schema(db_engine)
 
 
-_STORE_TABLES = ("track", "eval", "history", "experiment_state", "exposures", "model_artifact")
+_STORE_TABLES = (
+    "track",
+    "eval",
+    "history",
+    "experiment_state",
+    "exposures",
+    "model_artifact",
+    "popular",
+    "latest",
+    "neighbors",
+)
 
 
 def _track_output(backend: str, tmp_path: Path) -> Iterator[IOSettings]:

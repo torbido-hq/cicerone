@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.exc import OperationalError
 
 from cicerone.blending import LATEST_SOURCE, POPULAR_SOURCE
 from cicerone.io.dataset_store import DatasetOutputSink
+from cicerone.io.db_store import DatabaseOutputSink
 from cicerone.io.surfaces import (
     SURFACE_FILES,
     latest_from_items,
@@ -14,6 +16,7 @@ from cicerone.io.surfaces import (
     surfaces_stamp_payload,
 )
 from cicerone.io.surfaces_reader import DatasetSurfacesReader, DbSurfacesReader, similar_as_surface
+from cicerone.locks import LockLostError, WriteFence
 
 
 def test_popular_from_events_breaks_user_ties_by_event_count():
@@ -279,3 +282,72 @@ def test_db_surfaces_reader_reraises_connectivity_errors(monkeypatch):
         reader.get_popular(5)
     with pytest.raises(OperationalError):
         reader.get_similar("i1", 5)
+
+
+def _write_surfaces(sink, popular, latest, neighbors):
+    sink.write_surfaces(
+        popular=pd.DataFrame(popular, columns=["item_id", "rank"]).assign(score=1.0, source=POPULAR_SOURCE),
+        latest=pd.DataFrame(latest, columns=["item_id", "rank"]).assign(score=1.0, source=LATEST_SOURCE),
+        neighbors=pd.DataFrame(neighbors, columns=["item_id", "neighbor_id", "rank"]).assign(score=0.5),
+    )
+
+
+def test_db_surfaces_rewrite_and_read_on_every_backend(track_db_output):
+    # A 60-character name: an index named after the table would be too long.
+    options = {**track_db_output.options}
+    options["neighbors_table"] = options["neighbors_table"].ljust(60, "x")
+    sink = DatabaseOutputSink(options)
+    engine = create_engine(options["database_url"])
+    try:
+        _write_surfaces(sink, [("i1", 1)], [("i2", 1)], [("i1", "i2", 1)])
+        _write_surfaces(
+            sink,
+            [("i8", 2), ("i9", 1)],
+            [("i7", 2), ("i8", 1)],
+            [("i9", "i7", 2), ("i9", "i8", 1)],
+        )
+        indexes = inspect(engine).get_indexes(options["neighbors_table"])
+        assert [index["column_names"] for index in indexes] == [["item_id", "rank"]]
+
+        reader = DbSurfacesReader(options)
+        assert list(reader.get_popular(1)["item_id"]) == ["i9"]
+        assert list(reader.get_popular(5)["item_id"]) == ["i9", "i8"]
+        assert list(reader.get_latest(1)["item_id"]) == ["i8"]
+        assert list(reader.get_similar("i9", 1)["neighbor_id"]) == ["i8"]
+        assert reader.get_similar("missing", 5).empty
+        many = reader.get_similar_many(["i9", "missing"], 5)
+        assert list(many["i9"]["neighbor_id"]) == ["i8", "i7"]
+        assert many["missing"].empty
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text(f"DROP TABLE IF EXISTS {options['neighbors_table']}"))
+        engine.dispose()
+
+
+def test_db_surfaces_lost_lock_leaves_no_neighbors(track_db_output):
+    held = {"ok": True}
+    table = track_db_output.options["neighbors_table"]
+    sink = DatabaseOutputSink(track_db_output.options, fence=WriteFence(check=lambda: held["ok"]))
+
+    def _lose_lock(_conn, _cursor, statement, *_args):
+        if statement.startswith("INSERT") and table in statement:
+            held["ok"] = False
+
+    event.listen(sink._engine, "after_cursor_execute", _lose_lock)
+    try:
+        with pytest.raises(LockLostError):
+            _write_surfaces(sink, [("i1", 1)], [("i2", 1)], [("i1", "i2", 1)])
+    finally:
+        event.remove(sink._engine, "after_cursor_execute", _lose_lock)
+    assert DbSurfacesReader(track_db_output.options).get_similar("i1", 5).empty
+
+
+def test_db_surfaces_reader_errors_hide_ids(tmp_path):
+    url = f"sqlite:///{tmp_path / 'surfaces.db'}"
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE item_neighbors (other TEXT)"))
+    engine.dispose()
+    with pytest.raises(OperationalError) as error:
+        DbSurfacesReader({"database_url": url}).get_similar("secret-item", 5)
+    assert "secret-item" not in str(error.value)
