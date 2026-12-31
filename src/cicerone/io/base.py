@@ -139,12 +139,7 @@ class RecommendationReader(Protocol):
 
 
 class BaseRecommendationReader(ABC):
-    """Optional base with empty defaults for serve filter / cold-start hooks.
-
-    Custom readers can subclass this and only implement ``get_recommendations``
-    (and override the hooks they need) instead of satisfying every Protocol
-    method from scratch.
-    """
+    """Empty defaults for serve filter / cold-start hooks; readers override the ones they need."""
 
     def refresh(self) -> bool | None:
         return None

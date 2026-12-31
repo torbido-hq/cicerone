@@ -91,8 +91,7 @@ def assign_user(
             snapshot = snapshot_names()
             if snapshot is None:
                 return None, None
-            present = {str(name) for name in snapshot if name}
-            variants = [(name, traffic) for name, traffic in variants if name in present]
+            variants = [(name, traffic) for name, traffic in variants if name in snapshot]
             if not variants:
                 return None, None
     variant = assign_variant(
