@@ -360,6 +360,22 @@ def test_online_trainer_commit_drops_replaced_artifact(
     assert artifact_path.read_bytes() == b"batch-replaced"
 
 
+def test_online_trainer_commit_compares_the_payload_when_the_artifact_has_no_fingerprint(
+    tmp_path, feature_config, sample_events, sample_users, sample_items, monkeypatch
+):
+    sink, _enabled = _write_artifact(tmp_path, feature_config, sample_events, sample_users, sample_items)
+    monkeypatch.setattr(sink, "model_artifact_fingerprint", lambda: None)
+    before = sink.read_model_artifact()
+    trainer = _trainer(sink)
+    trainer.refresh([_known_event("unchanged")])
+    trainer.commit()
+    assert sink.read_model_artifact() != before
+    trainer.refresh([_known_event("replaced")])
+    sink.write_model_artifact(b"batch-replaced")
+    trainer.commit()
+    assert sink.read_model_artifact() == b"batch-replaced"
+
+
 def test_online_trainer_commit_does_not_clobber_during_serialize(
     tmp_path, feature_config, sample_events, sample_users, sample_items, monkeypatch
 ):

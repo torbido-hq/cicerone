@@ -371,9 +371,6 @@ class OnlineTrainer:
         return self._extra_raw
 
     def _artifact_replaced(self, pending: _PendingRefresh) -> bool:
-        token = self._sink.model_artifact_fingerprint()
-        if pending.baseline_token is not None and token is not None:
-            return token != pending.baseline_token
         payload = self._sink.read_model_artifact()
         if payload is None:
             return True

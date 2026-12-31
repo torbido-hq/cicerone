@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from support.fakes import FakeSink
+from support.fakes import FakeSink, raising
 
 from cicerone.job_eval import retrain_fence
 from cicerone.job_output import (
@@ -31,6 +31,14 @@ def test_ensure_publication_fence_raises_when_retrain_lost() -> None:
     assert exc_info.value.kind == "retrain"
     ensure_publication_fence(FakeSink(), retrain_fence(None, None))
     ensure_publication_fence(FakeSink(), retrain_fence(None, lambda: True))
+
+
+def test_ensure_publication_fence_raises_when_the_sink_lost_its_writer_lock() -> None:
+    sink = FakeSink()
+    sink.ensure_writer_held = raising(LockLostError("lost", kind="writer"))  # type: ignore[method-assign]
+    with pytest.raises(LockLostError) as exc_info:
+        ensure_publication_fence(sink, WriteFence())
+    assert exc_info.value.kind == "writer"
 
 
 def test_write_job_manifest_writes_fields_as_dict() -> None:

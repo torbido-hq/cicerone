@@ -147,6 +147,15 @@ class FakeSink:
     def ensure_writer_held(self) -> None:
         return None
 
+    def applied_event_keys(self, keys: Sequence[str]) -> set[str]:
+        return set()
+
+    def model_artifact_fingerprint(self) -> str | None:
+        return None
+
+    def replace_model_artifact_if(self, payload: bytes, expected_fingerprint: str) -> bool:
+        return False
+
 
 class FakeReader:
     def __init__(self, recs: pd.DataFrame, items: pd.DataFrame | None = None):

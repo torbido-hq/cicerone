@@ -142,8 +142,6 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
 
     def applied_before(self, events: Sequence[NormalizedEvent]) -> list[NormalizedEvent]:
         """Events already recorded by an earlier write, e.g. redelivered after a restart."""
-        if not events:
-            return []
         keyed = [(event, key) for event in events if (key := self._replay_key(event)) is not None]
         if not keyed:
             return []
