@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from cicerone.config import Settings
-from cicerone.experiment.assignment import AssignmentOverlay, assign_user, snapshot_variant_names
+from cicerone.experiment.assignment import AssignmentOverlay, assign_user
 from cicerone.experiment.store import ExperimentStore
 from cicerone.feature_config import FeatureConfig
 from cicerone.io.base import RecommendationReader
@@ -83,7 +83,7 @@ class RecommendationService:
         )
         fetch_k = top_k * 5 if can_filter else top_k
         experiment_id, variant = assign_user(
-            self._settings, user_id, self._assignment_overlay(), lambda: snapshot_variant_names(self._reader)
+            self._settings, user_id, self._assignment_overlay(), self._reader.present_variant_names
         )
         recs, variant = self._fetch_with_variant_fallback(
             lambda v: self._reader.get_recommendations(user_id, fetch_k, variant=v), variant

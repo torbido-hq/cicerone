@@ -37,6 +37,9 @@ class _Reader:
         self.calls.append(("cold", variant))
         return self._cold.get(variant, _rows([])).head(k)
 
+    def present_variant_names(self) -> tuple[str, ...] | None:
+        return None
+
 
 class _NoItems:
     category_column = "category"

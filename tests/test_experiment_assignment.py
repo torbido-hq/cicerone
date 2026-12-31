@@ -10,7 +10,6 @@ from cicerone.experiment.assignment import (
     assign_variant,
     assignment_bucket,
     experiment_variant_names,
-    snapshot_variant_names,
 )
 
 _NO_OVERLAY = (None, None)
@@ -181,23 +180,6 @@ def test_assign_user_hashes_active_pair_not_toml_traffic() -> None:
     assert snapshot <= {"control", "blend"}
     assert assign_user(settings, "u1", _NO_OVERLAY, lambda: ("gone",)) == (None, None)
     assert assign_user(settings, "u1", _NO_OVERLAY, _no_snapshot) == (None, None)
-
-
-def test_snapshot_variant_names_from_reader() -> None:
-    class _Missing:
-        pass
-
-    class _None:
-        def present_variant_names(self):
-            return None
-
-    class _Present:
-        def present_variant_names(self):
-            return ("control", "", "blend")
-
-    assert snapshot_variant_names(_Missing()) is None
-    assert snapshot_variant_names(_None()) is None
-    assert snapshot_variant_names(_Present()) == ("control", "blend")
 
 
 def test_assign_user_reads_snapshot_only_for_thompson_without_pair() -> None:

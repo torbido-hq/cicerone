@@ -8,7 +8,6 @@ from collections.abc import Callable, Collection, Sequence
 from cicerone.config.constants import ALLOCATION_THOMPSON
 from cicerone.config.settings import Settings
 from cicerone.experiment.recipes import automl_challenger_pair
-from cicerone.io.base import VariantSnapshotReader
 
 AssignmentOverlay = tuple[str | None, tuple[str, str] | None]
 
@@ -103,15 +102,6 @@ def assign_user(
         promoted_variant=promoted_variant,
     )
     return experiment.id, variant
-
-
-def snapshot_variant_names(reader: object) -> tuple[str, ...] | None:
-    if not isinstance(reader, VariantSnapshotReader):
-        return None
-    names = reader.present_variant_names()
-    if names is None:
-        return None
-    return tuple(str(name) for name in names if name)
 
 
 def experiment_variant_names(settings: Settings) -> tuple[str, ...]:

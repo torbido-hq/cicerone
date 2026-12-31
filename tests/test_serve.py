@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from support.fakes import FakeManifest, FakeReader, patch_module_ref, raising
 from support.serve import items_df, recs_df, serve_feature_config, serve_settings
 
-from cicerone.experiment.assignment import snapshot_variant_names
 from cicerone.refreshed_value import RefreshedValue
 from cicerone.serve import create_app, main
 from cicerone.serve.app import (
@@ -607,22 +606,6 @@ def test_assignment_overlay_cache_keeps_last_on_refresh_error():
     assert cache.get() == ("treatment", ("control", "treatment"))
     assert _refresh_step(cache) is False
     assert cache.get() == ("treatment", ("control", "treatment"))
-
-
-def test_snapshot_variant_names_from_reader():
-    assert snapshot_variant_names(FakeReader(recs_df())) is None
-
-    class _Named(FakeReader):
-        def present_variant_names(self):
-            return None
-
-    assert snapshot_variant_names(_Named(recs_df())) is None
-
-    class _Present(FakeReader):
-        def present_variant_names(self):
-            return ("control", "blend")
-
-    assert snapshot_variant_names(_Present(recs_df())) == ("control", "blend")
 
 
 def test_main_requires_serve_mode(tmp_path, monkeypatch):

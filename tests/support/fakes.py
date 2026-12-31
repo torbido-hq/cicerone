@@ -166,6 +166,9 @@ class FakeReader:
         rows = filter_variant_rows(self._recs, variant)
         return select_cold_start_fallback(rows, k)
 
+    def present_variant_names(self) -> tuple[str, ...] | None:
+        return None
+
     def configure_item_filters(
         self,
         *,

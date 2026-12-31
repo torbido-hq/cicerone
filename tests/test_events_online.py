@@ -557,7 +557,7 @@ def test_incremental_updater_busy_invalidates_online(tmp_path, feature_config: F
     )
     calls = {"invalidate": 0, "refresh": 0}
 
-    class _FakeOnline:
+    class _FakeOnline(FakeOnline):
         def refresh(self, events):
             calls["refresh"] += 1
             return OnlineRefreshResult(rows=pd.DataFrame())
@@ -571,7 +571,7 @@ def test_incremental_updater_busy_invalidates_online(tmp_path, feature_config: F
         feature_config=feature_config,
         top_k=3,
         busy_check=lambda: True,
-        online=_FakeOnline(),
+        online=_FakeOnline(pd.DataFrame()),
     )
     assert updater.apply([normalize_event(event_payload())]) == 0
     assert calls["invalidate"] == 1
@@ -947,21 +947,17 @@ def _failing_online_updater(tmp_path, feature_config: FeatureConfig, error: Base
         top_k=5,
     )
 
-    class _BoomOnline:
-        def __init__(self) -> None:
-            self.aborts = 0
+    class _BoomOnline(FakeOnline):
+        aborts = 0
 
         def refresh(self, events):
             del events
             raise error
 
-        def invalidate(self) -> None:
-            return None
-
         def abort(self) -> None:
             self.aborts += 1
 
-    online = _BoomOnline()
+    online = _BoomOnline(rows=None)
     updater = IncrementalUpdater(
         sink=build_output_sink(settings.output),
         output_settings=settings.output,

@@ -124,6 +124,10 @@ class RecommendationReader(Protocol):
         """``__cold_start__`` rows, else a popular/latest heuristic for unknown users."""
         ...
 
+    def present_variant_names(self) -> tuple[str, ...] | None:
+        """Variants in the served recommendations, or ``None`` when unknown."""
+        ...
+
     def configure_item_filters(
         self,
         *,
@@ -132,11 +136,6 @@ class RecommendationReader(Protocol):
     ) -> None:
         """Configure serve-time category / availability columns on the items snapshot."""
         ...
-
-
-@runtime_checkable
-class VariantSnapshotReader(Protocol, metaclass=CapabilityMeta):
-    def present_variant_names(self) -> tuple[str, ...] | None: ...
 
 
 class BaseRecommendationReader(ABC):

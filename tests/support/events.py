@@ -30,6 +30,12 @@ class FakeOnline:
     def invalidate(self) -> None:
         return None
 
+    def commit(self) -> None:
+        return None
+
+    def abort(self) -> None:
+        return None
+
 
 class BeatingSource(WebhookEventSource):
     """Counts heartbeats; sets ``second_beat`` on the second and raises ``error`` from then on."""

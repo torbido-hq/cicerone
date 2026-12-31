@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pandas as pd
 import pytest
-from support.events import dataset_updater, event_payload, output_updater
+from support.events import FakeOnline, dataset_updater, event_payload, output_updater
 
 from cicerone.blending import COLD_START_USER_ID
 from cicerone.config import IOSettings, make_settings
@@ -2104,15 +2104,14 @@ def test_incremental_updater_cold_start_user_event_skips_online_refresh(
 ) -> None:
     refreshed: list[list[str]] = []
 
-    class _FakeOnline:
+    class _FakeOnline(FakeOnline):
         def refresh(self, events):  # type: ignore[no-untyped-def]
             refreshed.append([event.user_id for event in events])
-            return OnlineRefreshResult(rows=empty_online_rows())
+            return super().refresh(events)
 
-        def invalidate(self) -> None:
-            return None
-
-    settings, _sink, updater = dataset_updater(tmp_path, feature_config, online=_FakeOnline())
+    settings, _sink, updater = dataset_updater(
+        tmp_path, feature_config, online=_FakeOnline(empty_online_rows())
+    )
     pd.DataFrame(
         [{"user_id": "u1", "item_id": "p1", "rank": 1, "score": 1.0, "source": "personalized"}]
     ).to_parquet(tmp_path / "out" / "recommendations.parquet", index=False)
