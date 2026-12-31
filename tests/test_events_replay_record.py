@@ -21,7 +21,6 @@ from cicerone.events.worker import EventWorker
 from cicerone.feature_config import FeatureConfig
 from cicerone.io import applied_events
 from cicerone.io.applied_events import merge_applied_keys, replay_key
-from cicerone.io.base import AppliedEventLog
 from cicerone.io.factory import build_output_sink
 
 
@@ -91,7 +90,6 @@ def _event(event_id: str):  # type: ignore[no-untyped-def]
 @pytest.mark.parametrize("kind", ["dataset", "db"])
 def test_sinks_record_applied_keys_only_with_the_rows(tmp_path, kind) -> None:
     sink = build_output_sink(_outputs(tmp_path)[kind])
-    assert isinstance(sink, AppliedEventLog)
     assert sink.applied_event_keys(["k1"]) == set()
     rows = pd.DataFrame([{"user_id": "u1", "item_id": "i1", "rank": 1, "score": 1.0, "source": "popular"}])
     sink.replace_recommendations_for_users(rows, user_ids=["u1"], applied_keys=["k1", "k2"])

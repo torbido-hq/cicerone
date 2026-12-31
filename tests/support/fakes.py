@@ -6,7 +6,7 @@ import importlib
 import sys
 import threading
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from types import SimpleNamespace
 from typing import Any
 
@@ -136,6 +136,16 @@ def hold_threads(monkeypatch: pytest.MonkeyPatch, target: str) -> list[dict[str,
 
     patch_module_ref(monkeypatch, target, Thread=_HeldThread)
     return started
+
+
+class FakeSink:
+    """Base for output sink fakes: no writer lock; subclasses add the writes a test needs."""
+
+    def recommendations_write(self) -> AbstractContextManager[None]:
+        return nullcontext()
+
+    def ensure_writer_held(self) -> None:
+        return None
 
 
 class FakeReader:

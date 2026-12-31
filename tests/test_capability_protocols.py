@@ -12,35 +12,13 @@ from cicerone.events.s3 import S3EventSource
 from cicerone.events.updater import AbortingOnlineRefresher, CommittingOnlineRefresher
 from cicerone.events.webhook import WebhookEventSource
 from cicerone.experiment.assignment import snapshot_variant_names
-from cicerone.io.base import (
-    ArtifactFingerprintSink,
-    ConditionalArtifactSink,
-    GuardedRecommendationsSink,
-    VariantSnapshotReader,
-    WriterHeldSink,
-    ensure_sink_writer_held,
-    recommendations_write_guard,
-)
+from cicerone.io.base import VariantSnapshotReader
 from cicerone.io.dataset_recommendation_reader import DatasetRecommendationReader
-from cicerone.io.dataset_store import DatasetOutputSink
 from cicerone.io.db_recommendation_reader import DbRecommendationReader
-from cicerone.io.db_store import DatabaseOutputSink
 from cicerone.locks.hold import GenerationReleaseLock, TryAcquireLock
 from cicerone.locks.redis import RedisLock
 
-_SINK_CAPABILITIES = (
-    GuardedRecommendationsSink,
-    WriterHeldSink,
-    ArtifactFingerprintSink,
-    ConditionalArtifactSink,
-)
 _POLLING_SOURCES = [S3EventSource, KafkaEventSource, RedisStreamsEventSource, RabbitMQEventSource]
-
-
-@pytest.mark.parametrize("sink", [DatasetOutputSink, DatabaseOutputSink])
-@pytest.mark.parametrize("capability", _SINK_CAPABILITIES)
-def test_builtin_sinks_declare_every_capability(sink, capability):
-    assert issubclass(sink, capability)
 
 
 @pytest.mark.parametrize("reader", [DatasetRecommendationReader, DbRecommendationReader])
@@ -91,22 +69,9 @@ def test_redis_lock_fences_by_generation():
 
 def test_plain_objects_fall_back_to_no_capability():
     plain = object()
-    for capability in (*_SINK_CAPABILITIES, VariantSnapshotReader, HeartbeatSource, ClosableSource):
+    for capability in (VariantSnapshotReader, HeartbeatSource, ClosableSource):
         assert not isinstance(plain, capability)
-    with recommendations_write_guard(plain):
-        pass
-    ensure_sink_writer_held(plain)
     assert snapshot_variant_names(plain) is None
-
-
-def test_capability_set_to_none_is_not_offered():
-    class Disabled:
-        recommendations_write = None
-        ensure_writer_held = None
-
-    with recommendations_write_guard(Disabled()):
-        pass
-    ensure_sink_writer_held(Disabled())
 
 
 def test_a_non_callable_release_generation_falls_back_to_release():
@@ -162,12 +127,12 @@ def test_a_combined_capability_protocol_checks_inherited_members():
     from cicerone.capability import CapabilityMeta
 
     @runtime_checkable
-    class FullSink(GuardedRecommendationsSink, WriterHeldSink, Protocol, metaclass=CapabilityMeta):
+    class FullSource(HeartbeatSource, ClosableSource, Protocol, metaclass=CapabilityMeta):
         pass
 
-    class HalfSink:
-        def ensure_writer_held(self) -> None:
+    class HalfSource:
+        def close(self) -> None:
             return None
 
-    assert not isinstance(HalfSink(), FullSink)
-    assert isinstance(object.__new__(DatasetOutputSink), FullSink)
+    assert not isinstance(HalfSource(), FullSource)
+    assert isinstance(object.__new__(S3EventSource), FullSource)
