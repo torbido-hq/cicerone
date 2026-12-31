@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from support.fakes import FakeReader
 
 from cicerone.config import EventsIncrementalSettings, EventsSettings, IOSettings, make_settings
 from cicerone.config.constants import ALLOCATION_THOMPSON, DEFAULT_EVENTS_RETRAIN_PROBE_TTL_SECONDS
@@ -18,14 +19,6 @@ from cicerone.serve.bootstrap_events import (
     _input_users_provider,
     start_events_runtime,
 )
-
-
-class _Reader:
-    def __init__(self) -> None:
-        self.refreshed = 0
-
-    def refresh(self) -> None:
-        self.refreshed += 1
 
 
 class _Pub:
@@ -71,7 +64,7 @@ def test_start_events_runtime_defers_publisher_connect(tmp_path, feature_config:
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
         runtime.stop()
     finally:
@@ -87,13 +80,13 @@ def test_start_events_runtime_disabled_and_webhook(tmp_path, feature_config: Fea
         [{"user_id": "u1", "item_id": "i0", "rank": 1, "score": 1.0, "source": "personalized"}]
     ).to_parquet(out / "recommendations.parquet", index=False)
 
-    reader = _Reader()
+    reader = FakeReader(pd.DataFrame())
     disabled = start_events_runtime(
         make_settings(
             output=IOSettings(kind="dataset", options={"storage_backend": "local", "path": str(out)})
         ),
         feature_config=feature_config,
-        reader=reader,  # type: ignore[arg-type]
+        reader=reader,
     )
     assert disabled.webhook_source is None
     assert disabled.worker is None
@@ -111,7 +104,7 @@ def test_start_events_runtime_disabled_and_webhook(tmp_path, feature_config: Fea
             ),
         ),
         feature_config=feature_config,
-        reader=reader,  # type: ignore[arg-type]
+        reader=reader,
     )
     assert isinstance(enabled.webhook_source, WebhookEventSource)
     assert enabled.worker is not None
@@ -127,7 +120,7 @@ def test_start_events_runtime_disabled_and_webhook(tmp_path, feature_config: Fea
         }
     )
     assert enabled.worker.tick() == 1
-    assert reader.refreshed == 1
+    assert reader.refresh_calls == 1
     enabled.stop()
 
 
@@ -164,7 +157,7 @@ def test_start_events_runtime_wires_input_users_provider(tmp_path, feature_confi
                 )
             ],
         ),
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     try:
         assert runtime.worker is not None
@@ -200,7 +193,7 @@ def test_start_events_runtime_skips_users_provider_without_user_scoped_rules(
             ),
         ),
         feature_config=feature_config,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     try:
         assert runtime.worker is not None
@@ -253,7 +246,7 @@ def test_start_events_runtime_skips_users_when_variants_are_not_user_scoped(
             ),
         ),
         feature_config=scoped,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     try:
         assert runtime.worker is not None
@@ -307,7 +300,7 @@ def test_start_events_runtime_wires_variant_feature_configs(tmp_path, feature_co
             ),
         ),
         feature_config=feature_config,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     try:
         assert runtime.worker is not None
@@ -338,7 +331,7 @@ def test_start_events_runtime_wires_automl_challenger_variant_feature_configs(
             experiment=ExperimentSettings(enabled=True, id="ab", automl_challenger=True),
         ),
         feature_config=feature_config,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     try:
         assert runtime.worker is not None
@@ -378,7 +371,7 @@ def test_start_events_runtime_wires_custom_automl_variant_policy_names(
             ),
         ),
         feature_config=feature_config,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     try:
         assert runtime.worker is not None
@@ -442,7 +435,7 @@ def test_start_events_runtime_connects_source(tmp_path, feature_config: FeatureC
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
         assert connected["n"] == 1
         assert runtime.worker is not None
@@ -479,7 +472,7 @@ def test_start_events_runtime_closes_publisher(tmp_path, feature_config: Feature
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
         with pytest.raises(RuntimeError, match="close failed"):
             runtime.stop()
@@ -514,7 +507,7 @@ def test_stop_swallows_publisher_publish_error(tmp_path, feature_config: Feature
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
         assert runtime.stop() is True
         assert runtime.publisher is None
@@ -548,7 +541,7 @@ def test_stop_closes_publisher_when_worker_hangs(tmp_path, feature_config: Featu
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
         assert runtime.worker is not None
         real_stop = runtime.worker.stop
@@ -597,7 +590,7 @@ def test_start_events_runtime_closes_publisher_on_startup_error(tmp_path, featur
                     ),
                 ),
                 feature_config=feature_config,
-                reader=_Reader(),  # type: ignore[arg-type]
+                reader=FakeReader(pd.DataFrame()),
             )
     finally:
         bootstrap.build_publisher = original_pub  # type: ignore[assignment]
@@ -638,7 +631,7 @@ def test_startup_error_survives_publisher_close_failure(tmp_path, feature_config
                     ),
                 ),
                 feature_config=feature_config,
-                reader=_Reader(),  # type: ignore[arg-type]
+                reader=FakeReader(pd.DataFrame()),
             )
     finally:
         bootstrap.build_publisher = original_pub  # type: ignore[assignment]
@@ -683,7 +676,7 @@ def test_startup_error_survives_worker_stop_failure(tmp_path, feature_config: Fe
                     ),
                 ),
                 feature_config=feature_config,
-                reader=_Reader(),  # type: ignore[arg-type]
+                reader=FakeReader(pd.DataFrame()),
             )
     finally:
         EventWorker.start = original_start  # type: ignore[method-assign]
@@ -716,7 +709,7 @@ def test_publisher_close_does_not_replace_worker_stop_error(tmp_path, feature_co
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
         assert runtime.worker is not None
         real_stop = runtime.worker.stop
@@ -756,7 +749,7 @@ def test_start_events_runtime_without_feature_config(tmp_path):
             ),
         ),
         feature_config=None,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     assert runtime.worker is not None
     runtime.stop()
@@ -844,7 +837,7 @@ def test_start_events_runtime_assign_variant_caches_winner_within_ttl(tmp_path, 
     runtime = start_events_runtime(
         settings,
         feature_config=feature_config,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     assert runtime.worker is not None
     assigned = runtime.worker._updater._assign_variant
