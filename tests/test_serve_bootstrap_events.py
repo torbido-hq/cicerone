@@ -121,6 +121,7 @@ def test_start_events_runtime_disabled_and_webhook(tmp_path, feature_config: Fea
     )
     assert enabled.worker.tick() == 1
     assert reader.refresh_calls == 1
+    assert reader.get_items_calls == 1
     enabled.stop()
 
 
