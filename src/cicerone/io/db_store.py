@@ -25,6 +25,7 @@ from sqlalchemy import (
     Column,
     Connection,
     DateTime,
+    Double,
     Engine,
     Float,
     Index,
@@ -49,10 +50,12 @@ from cicerone.io.applied_events import DEFAULT_APPLIED_EVENTS_TABLE, applied_cut
 from cicerone.io.base import manifest_newer
 from cicerone.io.db_errors import MISSING_TABLE_ERRORS, is_missing_column_error
 from cicerone.io.engines import (
+    TEXT_KEY_TYPE,
     create_db_engine,
     is_mysql_family,
     quote_identifier,
     sql_source,
+    store_table,
 )
 from cicerone.io.options import (
     readonly_select,
@@ -62,11 +65,16 @@ from cicerone.io.options import (
     table_option,
 )
 from cicerone.io.recommendation_schema import (
+    ITEM_COLUMN,
+    RANK_COLUMN,
     REASONS_COLUMN,
+    SCORE_COLUMN,
+    SOURCE_COLUMN,
     VARIANT_COLUMN,
     recommendations_sql_names,
 )
 from cicerone.io.replace_users import RecommendationSchemaError, normalize_replace_user_ids
+from cicerone.io.surfaces import NEIGHBOR_ITEM_COLUMN
 from cicerone.io.user_lookup import (
     OCCURRED_AT_COLUMN,
     filter_rows_for_user,
@@ -228,20 +236,35 @@ def _clear_table_for_replace(conn: Connection, table: str) -> None:
     conn.execute(text(f"DELETE FROM {quoted}"))
 
 
-def _hashed_index_name(prefix: str, table: str) -> str:
-    # Hashed so a long table name still gives an index name within MySQL's 64 characters.
-    return f"{prefix}_{hashlib.sha256(table.encode()).hexdigest()[:16]}"
-
-
-def _neighbors_index(table: str) -> Index:
-    neighbors = Table(table, MetaData(), Column("item_id", Text), Column("rank", BigInteger))
-    return Index(
-        _hashed_index_name("ix_item_rank", table),
-        neighbors.c.item_id,
-        neighbors.c.rank,
-        # pandas creates item_id as TEXT, which MySQL indexes only by prefix.
-        mysql_length={"item_id": MYSQL_KEY_CHARS},
+def _ranked_table(name: str, score_type: type[BigInteger | Double]) -> Table:
+    return store_table(
+        name,
+        Column(RANK_COLUMN, BigInteger, primary_key=True, autoincrement=False),
+        Column(ITEM_COLUMN, Text),
+        Column(SCORE_COLUMN, score_type),
+        Column(SOURCE_COLUMN, Text),
     )
+
+
+def _neighbors_table(name: str) -> Table:
+    return store_table(
+        name,
+        Column(ITEM_COLUMN, TEXT_KEY_TYPE, primary_key=True),
+        Column(RANK_COLUMN, BigInteger, primary_key=True),
+        Column(NEIGHBOR_ITEM_COLUMN, Text),
+        Column(SCORE_COLUMN, Double),
+    )
+
+
+def _drop_long_item_ids(neighbors: pd.DataFrame) -> pd.DataFrame:
+    too_long = neighbors[ITEM_COLUMN].str.len() > MYSQL_KEY_CHARS
+    if too_long.any():
+        logger.warning(
+            "Storing no neighbors for %d item(s): item id longer than %d characters, the limit on MySQL",
+            neighbors.loc[too_long, ITEM_COLUMN].nunique(),
+            MYSQL_KEY_CHARS,
+        )
+    return neighbors.loc[~too_long]
 
 
 def _missing_item_scores_columns(conn: Connection, table: str) -> list[str]:
@@ -486,11 +509,11 @@ class DatabaseOutputSink:
             Column("recommendations_table", String(64), primary_key=True),
             Column("event_key", String(64), primary_key=True),
             Column("applied_at", String(64), nullable=False),
-            Index(_hashed_index_name("ix_applied_at", name), "applied_at"),
+            # Hashed so a long table name still gives an index name within MySQL's 64 characters.
+            Index(f"ix_applied_at_{hashlib.sha256(name.encode()).hexdigest()[:16]}", "applied_at"),
         )
 
-    def _create_applied_events_table(self) -> None:
-        table = self._applied_events_table()
+    def _create_table(self, table: Table) -> None:
         # CREATE TABLE commits implicitly on MySQL, so never inside the rows' transaction.
         try:
             with self._engine.begin() as ddl:
@@ -499,6 +522,9 @@ class DatabaseOutputSink:
             # Another output sharing the database may have created it first.
             if not inspect(self._engine).has_table(table.name):
                 raise
+
+    def _create_applied_events_table(self) -> None:
+        self._create_table(self._applied_events_table())
         self._applied_table_seen = True
 
     def _check_applied_events_table_name(self) -> None:
@@ -811,21 +837,26 @@ class DatabaseOutputSink:
         latest: pd.DataFrame,
         neighbors: pd.DataFrame,
     ) -> None:
+        if is_mysql_family(self._engine) and not neighbors.empty:
+            neighbors = _drop_long_item_ids(neighbors)
+        popular_table = table_option(self._options, "popular_table", DEFAULT_POPULAR_TABLE)
+        latest_table = table_option(self._options, "latest_table", DEFAULT_LATEST_TABLE)
         neighbors_table = table_option(self._options, "neighbors_table", DEFAULT_NEIGHBORS_TABLE)
-        tables = (
-            (table_option(self._options, "popular_table", DEFAULT_POPULAR_TABLE), popular),
-            (table_option(self._options, "latest_table", DEFAULT_LATEST_TABLE), latest),
-            (neighbors_table, neighbors),
+        surfaces = (
+            (_ranked_table(popular_table, BigInteger), popular),
+            (_ranked_table(latest_table, Double), latest),
+            (_neighbors_table(neighbors_table), neighbors),
         )
-        with self.recommendations_write(), self._engine.begin() as conn:
-            for table, frame in tables:
-                logger.info("Writing %d surface rows to database table %r", len(frame), table)
-                self._fence.ensure()
-                _clear_table_for_replace(conn, table)
+        with self.recommendations_write():
+            for table, frame in surfaces:
                 if not frame.empty:
-                    self._append_frame(conn, table, frame)
-                    if table == neighbors_table:
-                        # On MySQL, CREATE INDEX commits the rows written so far.
-                        self._fence.ensure()
-                        _neighbors_index(table).create(conn, checkfirst=True)
-                self._fence.ensure()
+                    self._fence.ensure()
+                    self._create_table(table)
+            with self._engine.begin() as conn:
+                for table, frame in surfaces:
+                    logger.info("Writing %d surface rows to database table %r", len(frame), table.name)
+                    self._fence.ensure()
+                    _clear_table_for_replace(conn, table.name)
+                    if not frame.empty:
+                        self._append_frame(conn, table.name, frame)
+                    self._fence.ensure()
