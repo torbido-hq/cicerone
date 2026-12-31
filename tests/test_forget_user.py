@@ -111,7 +111,7 @@ def test_delete_rows_matches_only_that_id(track_db_output, stored, erased, kept)
         removed = delete_rows_for_user(conn, table, erased, fence=lambda: None)
     engine.dispose()
     assert removed == len(stored) - len(kept)
-    assert list(_stored_user_ids(track_db_output)["user_id"]) == kept
+    assert sorted(_stored_user_ids(track_db_output)["user_id"]) == sorted(kept)
 
 
 def test_delete_rows_matches_accents_in_a_latin1_column(mysql_track_output) -> None:

@@ -355,18 +355,20 @@ snapshots, including a legacy `recommendation_history.parquet`. It does not
 delete the catalog user or their training events (`DELETE /users/{id}` does
 that). The output must be `kind = "db"` or a local dataset path. Object-store
 output is refused because a JSONL rewrite there is not atomic. Database
-deletes commit in one transaction. Local files are staged first and swapped
+deletes commit in one transaction; on MySQL that all-or-nothing erase needs
+InnoDB for every table it touches. Local files are staged first and swapped
 in together; if a swap fails, the files already swapped are put back. A
 crash during the swap can leave the originals as `.<file>.*.bak` next to
 them. A history or recommendations file that has rows but no `user_id`, and
 a track or exposure line that is not a user row, are refused before anything
 is removed. Stored ids are matched after trimming whitespace, so on a
 large database output each table is scanned once; erase during a quiet window.
-Track events for the user that arrive while the command runs, on any
-replica, may be kept: pause that user's traffic or run the command again
-afterwards. With `track.redis_url` and object-store output the command is
-refused like any object-store output, before anything (Redis included) is
-erased.
+Rows written for the user while the command runs may be kept: track events
+and exposures from any replica, and recommendations and history from a job or
+incremental update already under way. Pause that user's traffic and wait for a
+running job or update to finish, or run the command again afterwards. With
+`track.redis_url` and object-store output the command is refused like any
+object-store output, before anything (Redis included) is erased.
 Rewritten local files keep their permission bits but are owned by the user
 running the command.
 
