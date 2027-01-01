@@ -24,7 +24,7 @@ Skip this path when:
 
 After flush, for users in that micro-batch, in this order:
 
-- popular / latest (and `'__cold_start__'`) can **rewrite** recommendation rows
+- popular / latest can **rewrite** recommendation rows; the `'__cold_start__'` list waits for `job.run()`
 - if both ids were already in the last job artifact, `[events.online]` is on, and `[experiment]` is off, Cicerone can **re-score** those users against the extra interactions while LightFM weights stay frozen
 - once `fit_min_events` known-ID events have piled up since the last `fit_partial`, Cicerone can run LightFM `fit_partial` (a **model update**) and **rewrite** recommendation rows for affected users again
 
@@ -326,7 +326,7 @@ Forward locally with `stripe listen --forward-to localhost:3000/api/stripe --eve
 Sequence, in order. Keep the verbs separate: **rewrite** = write recommendation rows; **re-score** = rank known users with **frozen** LightFM weights plus extra interactions; **`fit_partial`** = a **model update** (SGD on LightFM weights). Flush is none of those last two by itself.
 
 1. **202 / queued** — serve took the events into its webhook queue. That queue is in-memory. It is not a durable write, not a row rewrite, and not a model update. The recommendation table is unchanged at this point.
-2. **Flush** — after `batch_size` or `batch_window_seconds` (default 60), popular / latest (and `'__cold_start__'`) can **rewrite** recommendation rows. The serve process that applied the batch calls `reader.refresh()` on success, so dataset `GET` on **that** process can see the write then. Other dataset readers wait for `[serve].refresh_interval_seconds` (default 60). A `db` output is a query. Flush does not run `fit_partial`.
+2. **Flush** — after `batch_size` or `batch_window_seconds` (default 60), popular / latest can **rewrite** recommendation rows of the users in the batch. The serve process that applied the batch calls `reader.refresh()` on success, so dataset `GET` on **that** process can see the write then. Other dataset readers wait for `[serve].refresh_interval_seconds` (default 60). A `db` output is a query. Flush does not run `fit_partial`.
 3. **Conditional frozen re-score** — personalized / item-KNN / content-fallback recommendation rows **rewrite** only when both ids are already in the last job artifact, `[events.online]` is on, and `[experiment]` is off. LightFM weights stay frozen. Known users can be re-scored against the extra interactions. This is not a model update.
 4. **Conditional `fit_partial`** — a **model update**, only after `fit_min_events` known-ID events have piled up since the last `fit_partial`. Default is **100**. A single test purchase does not trigger `fit_partial`. Then **rewrite** recommendation rows for affected users only. Everyone else keeps last night's personalized rows until they show up in a later flush or the cron runs.
 
