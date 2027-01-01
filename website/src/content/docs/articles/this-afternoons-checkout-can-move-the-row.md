@@ -67,8 +67,6 @@ existing recommendation table
 GET /recommendations
 ```
 
-![Stripe to queue to flush to optional frozen re-score to optional LightFM to GET lookup. 202 is queued, not applied. The webhook queue is in-memory. Durable webhook idempotency is the application's Stripe event.id.](/images/afternoon-checkout-architecture.png)
-
 A purchase this afternoon can move a row that already exists. A SKU you listed today still waits for `job.run()` unless that id was already in the artifact. `202` means the events are in the in-memory queue, not that the row has changed.
 
 ## Stripe payment semantics
