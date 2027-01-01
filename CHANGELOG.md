@@ -83,9 +83,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- When writing outputs or track data, or closing the publisher, fails with an
-  error that has no message, such as a timeout, the run's manifest names the
-  error type. Its `error` was empty.
+- When writing outputs or track data fails with an error that has no message,
+  such as a timeout, the run's manifest names the error type. Its `error` was
+  empty.
 - `POST /recommendations/batch` stamps every user, the batch `generated_at`, impressions, and exposures from one request-scoped manifest time.
 - `POST /recommendations/batch` loads stored rows for the requested users in one reader call per assigned variant.
 - Dashboard lookup keeps the startup availability filters and one items snapshot per request.
