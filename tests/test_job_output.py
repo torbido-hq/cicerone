@@ -17,6 +17,10 @@ def test_truncate_job_error_short() -> None:
     assert truncate_job_error(RuntimeError("boom")) == "boom"
 
 
+def test_truncate_job_error_names_an_error_without_a_message() -> None:
+    assert truncate_job_error(TimeoutError()) == "TimeoutError"
+
+
 def test_skip_stale_job_manifest_on_lock_loss() -> None:
     assert skip_stale_job_manifest(WriteFence(), exc=LockLostError("lost", kind="retrain")) is True
     assert skip_stale_job_manifest(WriteFence(check=lambda: False)) is True
