@@ -9,8 +9,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
-from cicerone.capability import CapabilityMeta
-
 
 @dataclass(frozen=True)
 class NormalizedEvent:
@@ -42,6 +40,9 @@ class EventSourceError(RuntimeError):
 
 
 class EventSource(Protocol):
+    # True when ids are regenerated on redelivery, so the worker dedupes by fingerprint instead.
+    ephemeral_event_ids: bool = False
+
     def connect(self) -> None:
         """Establish connections / start accepting work."""
         ...
@@ -65,31 +66,18 @@ class EventSource(Protocol):
         """Lag / connectivity for dashboard and metrics."""
         ...
 
+    def close(self) -> None: ...
 
-# Optional source capabilities; callers check them with isinstance.
+
+# Optional: callers check with isinstance.
 @runtime_checkable
-class HeartbeatSource(Protocol, metaclass=CapabilityMeta):
+class HeartbeatSource(Protocol):
     def heartbeat(self, events: Sequence[NormalizedEvent]) -> None:
         """Extend visibility/leases for in-flight ``events`` during a long apply."""
         ...
 
 
-@runtime_checkable
-class ClosableSource(Protocol, metaclass=CapabilityMeta):
-    def close(self) -> None: ...
-
-
-@runtime_checkable
-class EphemeralIdSource(Protocol, metaclass=CapabilityMeta):
-    # Ids are regenerated on redelivery, so the worker dedupes by fingerprint instead.
-    ephemeral_event_ids: bool
-
-
-def has_ephemeral_event_ids(source: object) -> bool:
-    return isinstance(source, EphemeralIdSource) and bool(source.ephemeral_event_ids)
-
-
-class QueuedEventSource:
+class QueuedEventSource(EventSource):
     """Pending/in-flight bookkeeping for persistent EventSource consumers."""
 
     def __init__(self) -> None:

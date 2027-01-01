@@ -12,7 +12,7 @@ from support.settings import local_output
 from support.waits import WAIT_SECONDS, call_in_thread, wait_until
 
 from cicerone.config import ConfigError, EventsSettings, make_settings
-from cicerone.events.base import EventSourceError, EventSourceHealth, NormalizedEvent
+from cicerone.events.base import EventSource, EventSourceError, EventSourceHealth, NormalizedEvent
 from cicerone.events.buffer import MicroBatchBuffer
 from cicerone.events.errors import EVENT_APPLY_ERRORS
 from cicerone.events.normalize import event_fingerprint, normalize_event
@@ -1215,7 +1215,7 @@ def test_event_worker_remembers_numeric_event_id_after_ack_timeout(tmp_path, fea
     applies: list[str] = []
     event = normalize_event(event_payload(event_id="42", item_id="inum"))
 
-    class _AckTimeout:
+    class _AckTimeout(EventSource):
         def __init__(self) -> None:
             self._pending = [event]
             self._acks = 0
@@ -1312,7 +1312,7 @@ def test_event_worker_retries_failed_post_apply_ack(tmp_path, feature_config: Fe
     applies: list[str] = []
     event = normalize_event(event_payload(event_id="ack-retry", item_id="iretry"))
 
-    class _FailFirstAck:
+    class _FailFirstAck(EventSource):
         def __init__(self) -> None:
             self._pending = [event]
             self.acked: list[str] = []
@@ -1368,7 +1368,7 @@ def test_event_worker_retries_failed_unbuffered_ack(tmp_path, feature_config: Fe
     event = normalize_event(event_payload(event_id="already-1", item_id="idone"))
     acked: list[str] = []
 
-    class _FailUnbuffered:
+    class _FailUnbuffered(EventSource):
         def connect(self) -> None:
             return None
 
@@ -1640,7 +1640,7 @@ def test_event_worker_retry_acks_deferred_duplicates(tmp_path, feature_config: F
     duplicate = normalize_event(payload)
     acked: list[str] = []
 
-    class _FailApplyAck:
+    class _FailApplyAck(EventSource):
         ephemeral_event_ids = True
 
         def __init__(self) -> None:
@@ -2563,7 +2563,7 @@ def test_event_worker_does_not_ack_fingerprint_redelivery_while_buffered(
     assert redelivery.generated_event_id is True
     acked: list[str] = []
 
-    class _Replay:
+    class _Replay(EventSource):
         ephemeral_event_ids = True
 
         def connect(self) -> None:
@@ -2617,7 +2617,7 @@ def test_event_worker_acks_fingerprint_redelivery_after_apply(tmp_path, feature_
     assert redelivery.generated_event_id is True
     assert original.event_id != redelivery.event_id
 
-    class _Redeliver:
+    class _Redeliver(EventSource):
         ephemeral_event_ids = True
 
         def __init__(self) -> None:
@@ -2678,7 +2678,7 @@ def test_event_worker_applies_same_fingerprint_with_new_id(tmp_path, feature_con
     first = normalize_event(event_payload(event_id="shape-1", item_id="ishape"))
     second = normalize_event(event_payload(event_id="shape-2", item_id="ishape"))
 
-    class _TwoShots:
+    class _TwoShots(EventSource):
         def __init__(self) -> None:
             self._pending = [first]
             self.acked: list[str] = []
@@ -2738,7 +2738,7 @@ def test_event_worker_applies_same_fingerprint_with_explicit_ids_on_ephemeral_so
     first = normalize_event(event_payload(event_id="explicit-1", item_id="ishape"))
     second = normalize_event(event_payload(event_id="explicit-2", item_id="ishape"))
 
-    class _TwoShots:
+    class _TwoShots(EventSource):
         ephemeral_event_ids = True
 
         def __init__(self) -> None:
@@ -2797,7 +2797,7 @@ def test_event_worker_held_explicit_id_does_not_block_generated_fingerprint_ack(
         top_k=3,
     )
 
-    class _Ephemeral:
+    class _Ephemeral(EventSource):
         ephemeral_event_ids = True
 
         def connect(self) -> None:
@@ -2912,7 +2912,7 @@ def test_event_worker_acks_deferred_generated_fingerprint_after_apply(
     assert duplicate.generated_event_id is True
     assert original.event_id != duplicate.event_id
 
-    class _Ephemeral:
+    class _Ephemeral(EventSource):
         ephemeral_event_ids = True
 
         def __init__(self) -> None:
@@ -3031,7 +3031,7 @@ def test_event_worker_does_not_ack_buffered_redelivery(tmp_path, feature_config:
     event = normalize_event(event_payload(event_id="pending-1", item_id="ipend"))
     acked: list[str] = []
 
-    class _Replay:
+    class _Replay(EventSource):
         def connect(self) -> None:
             return None
 
@@ -3077,7 +3077,7 @@ def test_event_worker_acks_redelivery_after_applied_restore(tmp_path, feature_co
     applies: list[str] = []
     event = normalize_event(event_payload(event_id="rebind-1", item_id="irebind"))
 
-    class _Redeliver:
+    class _Redeliver(EventSource):
         def __init__(self) -> None:
             self._pending = [event]
             self.acked: list[str] = []
@@ -3595,7 +3595,7 @@ def test_event_worker_leaves_unwritten_events_unacked_when_interrupted(
     assert source.health().lag == 1
 
 
-class _ListSource:
+class _ListSource(EventSource):
     def __init__(self, events) -> None:  # type: ignore[no-untyped-def]
         self.pending = list(events)
         self.acks: list[list[str]] = []

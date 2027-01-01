@@ -881,12 +881,14 @@ def test_write_fence_hold_owned_after_nested_wait():
     assert events == ["nested", "acquire", "owned", "write", "release"]
 
 
+def test_redis_lock_is_fenced_by_generation():
+    assert issubclass(RedisLock, lock_hold.GenerationLock)
+
+
 def test_write_fence_hold_binds_try_acquire_generation():
     released: list[int] = []
 
     class Lock:
-        hold_generation = 99
-
         def try_acquire(self) -> int:
             return 3
 
@@ -912,7 +914,7 @@ def test_write_fence_hold_binds_try_acquire_generation():
     assert released == [3]
 
 
-def test_writer_lock_held_here_without_hold_generation():
+def test_writer_lock_held_here_without_a_generation():
     lock = FakeLock()
     assert not locks_mod.writer_lock_held_here(lock)
     with WriteFence(lock).hold():
@@ -949,38 +951,41 @@ def test_write_fence_hold_rejects_stale_generation_after_reacquire():
     class Lock:
         def __init__(self) -> None:
             self._held = False
-            self.hold_generation = 0
+            self.generation = 0
+
+        def try_acquire(self) -> int | None:
+            if self._held:
+                return None
+            self._held = True
+            self.generation += 1
+            return self.generation
 
         def acquire(self) -> bool:
-            if self._held:
-                return False
-            self._held = True
-            self.hold_generation += 1
-            return True
+            return self.try_acquire() is not None
 
         def release(self) -> None:
             self._held = False
 
         def release_generation(self, generation: int) -> None:
-            if generation != self.hold_generation or not self._held:
+            if generation != self.generation or not self._held:
                 return
             self._held = False
-            self.hold_generation += 1
+            self.generation += 1
 
         def owned(self, generation: int | None = None) -> bool:
             if not self._held:
                 return False
-            return generation is None or generation == self.hold_generation
+            return generation is None or generation == self.generation
 
         def is_locked(self) -> bool:
             return self._held
 
     lock = Lock()
     with WriteFence(lock).hold():
-        first = lock.hold_generation
+        first = lock.generation
         lock._held = False
         assert lock.acquire() is True
-        assert lock.hold_generation != first
+        assert lock.generation != first
         with pytest.raises(LockLostError, match="dataset writer lock lost before write"):
             WriteFence(lock).ensure()
 

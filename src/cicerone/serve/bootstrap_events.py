@@ -14,7 +14,6 @@ from cicerone.config.constants import (
     DEFAULT_EVENTS_RETRAIN_PROBE_TTL_SECONDS,
 )
 from cicerone.errors import PUBLISH_ERRORS
-from cicerone.events.base import has_ephemeral_event_ids
 from cicerone.events.buffer import MicroBatchBuffer
 from cicerone.events.ha import poll_without_apply_lock
 from cicerone.events.registry import build_event_source
@@ -215,7 +214,7 @@ def start_events_runtime(
         buffer = MicroBatchBuffer(
             batch_size=settings.events.incremental.batch_size,
             batch_window_seconds=settings.events.incremental.batch_window_seconds,
-            fingerprint_dedupe=has_ephemeral_event_ids(source),
+            fingerprint_dedupe=source.ephemeral_event_ids,
         )
         worker = EventWorker(
             source,
