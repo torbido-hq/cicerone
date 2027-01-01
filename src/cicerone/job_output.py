@@ -6,7 +6,7 @@ import logging
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from cicerone.io.base import OutputSink, ensure_sink_writer_held
+from cicerone.io.base import OutputSink
 from cicerone.locks import LockLostError, WriteFence
 
 logger = logging.getLogger(__name__)
@@ -62,9 +62,9 @@ def skip_stale_job_manifest(fence: WriteFence, *, exc: BaseException | None = No
     return False
 
 
-def ensure_publication_fence(sink: object, retrain: WriteFence) -> None:
+def ensure_publication_fence(sink: OutputSink, retrain: WriteFence) -> None:
     retrain.ensure()
-    ensure_sink_writer_held(sink)
+    sink.ensure_writer_held()
 
 
 def write_job_manifest(

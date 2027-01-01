@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 from support.events import FakeOnline, event_payload
-from support.fakes import raising
+from support.fakes import FakeReader, raising
 from support.settings import local_output
 
 from cicerone.artifact import ARTIFACT_FILENAME, build_artifact, dumps_artifact, loads_artifact
@@ -359,6 +359,22 @@ def test_online_trainer_commit_drops_replaced_artifact(
     assert artifact_path.read_bytes() == b"batch-replaced"
 
 
+def test_online_trainer_commit_compares_the_payload_when_the_artifact_has_no_fingerprint(
+    tmp_path, feature_config, sample_events, sample_users, sample_items, monkeypatch
+):
+    sink, _enabled = _write_artifact(tmp_path, feature_config, sample_events, sample_users, sample_items)
+    monkeypatch.setattr(sink, "model_artifact_fingerprint", lambda: None)
+    before = sink.read_model_artifact()
+    trainer = _trainer(sink)
+    trainer.refresh([_known_event("unchanged")])
+    trainer.commit()
+    assert sink.read_model_artifact() != before
+    trainer.refresh([_known_event("replaced")])
+    sink.write_model_artifact(b"batch-replaced")
+    trainer.commit()
+    assert sink.read_model_artifact() == b"batch-replaced"
+
+
 def test_online_trainer_commit_does_not_clobber_during_serialize(
     tmp_path, feature_config, sample_events, sample_users, sample_items, monkeypatch
 ):
@@ -584,10 +600,6 @@ def test_start_events_runtime_online_requires_artifact(tmp_path, feature_config:
         [{"user_id": "u1", "item_id": "i0", "rank": 1, "score": 1.0, "source": "personalized"}]
     ).to_parquet(out / "recommendations.parquet", index=False)
 
-    class _Reader:
-        def refresh(self) -> None:
-            return None
-
     with pytest.raises(OnlineArtifactError, match="save_model_artifact"):
         start_events_runtime(
             make_settings(
@@ -606,7 +618,7 @@ def test_start_events_runtime_online_requires_artifact(tmp_path, feature_config:
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
 
 
@@ -620,10 +632,6 @@ def test_start_events_runtime_online_skipped_during_experiment(
     pd.DataFrame(
         [{"user_id": "u1", "item_id": "i0", "rank": 1, "score": 1.0, "source": "personalized"}]
     ).to_parquet(out / "recommendations.parquet", index=False)
-
-    class _Reader:
-        def refresh(self) -> None:
-            return None
 
     with caplog.at_level("WARNING"):
         runtime = start_events_runtime(
@@ -648,7 +656,7 @@ def test_start_events_runtime_online_skipped_during_experiment(
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
     assert runtime.worker is not None
     assert runtime.worker._updater._online is None
@@ -665,10 +673,6 @@ def test_start_events_runtime_challenger_variant_names(tmp_path, feature_config:
         [{"user_id": "u1", "item_id": "i0", "rank": 1, "score": 1.0, "source": "personalized"}]
     ).to_parquet(out / "recommendations.parquet", index=False)
 
-    class _Reader:
-        def refresh(self) -> None:
-            return None
-
     runtime = start_events_runtime(
         make_settings(
             output=local_output(out),
@@ -682,7 +686,7 @@ def test_start_events_runtime_challenger_variant_names(tmp_path, feature_config:
             experiment=ExperimentSettings(enabled=True, id="auto", automl_challenger=True),
         ),
         feature_config=feature_config,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     assert runtime.worker is not None
     assert runtime.worker._updater._variant_names == ("control", "treatment")
@@ -697,10 +701,6 @@ def test_start_events_runtime_online_loads_artifact(
         tmp_path, feature_config, sample_events, sample_users, sample_items, hmac_key=key
     )
     del sink
-
-    class _Reader:
-        def refresh(self) -> None:
-            return None
 
     runtime = start_events_runtime(
         make_settings(
@@ -719,7 +719,7 @@ def test_start_events_runtime_online_loads_artifact(
             ),
         ),
         feature_config=feature_config,
-        reader=_Reader(),  # type: ignore[arg-type]
+        reader=FakeReader(pd.DataFrame()),
     )
     assert runtime.worker is not None
     assert runtime.worker._updater._online is not None
@@ -737,10 +737,6 @@ def test_start_events_runtime_online_rejects_wrong_hmac(
         sample_items,
         hmac_key="0123456789abcdef",
     )
-
-    class _Reader:
-        def refresh(self) -> None:
-            return None
 
     with pytest.raises(ValueError, match="HMAC"):
         start_events_runtime(
@@ -760,7 +756,7 @@ def test_start_events_runtime_online_rejects_wrong_hmac(
                 ),
             ),
             feature_config=feature_config,
-            reader=_Reader(),  # type: ignore[arg-type]
+            reader=FakeReader(pd.DataFrame()),
         )
 
 

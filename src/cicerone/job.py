@@ -44,7 +44,7 @@ from cicerone.experiment.thompson import (
 )
 from cicerone.failure_cleanup import cleanup_after_failure
 from cicerone.feature_config import FeatureConfig, load_feature_config
-from cicerone.io.base import OutputSink, recommendations_write_guard
+from cicerone.io.base import OutputSink
 from cicerone.io.factory import build_input_source, build_manifest_reader, build_output_sink
 from cicerone.io.recommendation_schema import USER_COLUMN, VARIANT_COLUMN, filter_variant_rows
 from cicerone.job_eval import job_track_since as _job_track_since
@@ -560,7 +560,7 @@ def _write_job_outputs(
     outputs_written = False
     retrain.ensure()
     try:
-        with recommendations_write_guard(sink):
+        with sink.recommendations_write():
             try:
                 if artifact_bytes is not None:
                     ensure_publication_fence(sink, retrain)
@@ -726,7 +726,7 @@ def _write_final_manifest(
     if not manifest_written and not skip_stale_job_manifest(run.fence, exc=leftover_exc):
         manifest.generated_at = datetime.now(UTC).isoformat()
         try:
-            with recommendations_write_guard(run.sink):
+            with run.sink.recommendations_write():
                 write_job_manifest(run.sink, manifest, skip_if_newer_than=skip_if_newer_than)
         except _SINK_WRITE_ERRORS as exc:
             _log_caught(
