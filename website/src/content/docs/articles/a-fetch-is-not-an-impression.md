@@ -2,6 +2,7 @@
 title: A fetch is not an impression
 description: "GET /recommendations is a lookup. Quality CTR counts impression rows: host POST /track, or serve.log_impressions on returned GET items. A click matches a prior (user, item) inside the window."
 date: 2026-09-17
+lastUpdated: 2027-01-01
 excerpt: log_impressions counts every returned GET item. The Blade widget POSTs /track when it renders. A tap sent to /events is not a Quality click.
 authors:
   - nicholas
@@ -94,12 +95,10 @@ use Illuminate\Support\Facades\Http;
 function postTrack(array $rows): void
 {
     $url = rtrim(env('CICERONE_SERVE_URL'), '/').'/track';
-    $request = Http::acceptJson()->asJson();
-    $token = env('CICERONE_SERVE_TOKEN');
-    if (is_string($token) && $token !== '') {
-        $request = $request->withToken($token);
-    }
-    $response = $request->post($url, ['events' => $rows]);
+    $response = Http::acceptJson()
+        ->asJson()
+        ->withToken(env('CICERONE_SERVE_TOKEN'))
+        ->post($url, ['events' => $rows]);
     if (!$response->successful()) {
         report(new \RuntimeException('Cicerone /track '.$response->status()));
     }
@@ -211,7 +210,7 @@ The knobs and failure modes if you are wiring this up. The product page is [eval
 
 **Normalize.** Required: `kind`, `user_id`, `item_id`, `occurred_at`. `kind` is `impression` or `click` (case folded). Impression requires `rank` ≥ 1. Click rank is optional. `occurred_at` is ISO-8601 with timezone (`Z` or an offset) or Unix epoch seconds. `event_id` or `idempotency_key` is optional; else a uuid5 of those fields plus `variant` / `experiment_id` / `generated_at`. Impression without `rank` is 400: `impression requires rank >= 1`.
 
-**HTTP.** Bearer only if `[serve].auth_token` is set. Same token as GET. Body is one object, an array, or `{"events":[...]}`. 202 writes new rows (`accepted` is that count). Duplicate `event_id` → `accepted` 0. 400 invalid payload. 401 missing or bad Bearer. 413 body too large (1 MiB default, or `events.options.max_body_bytes`). 503 dataset writer lock (`Writer lock is busy` / `Writer lock was lost`). `[track]` off → 404.
+**HTTP.** The Bearer token is required: `[serve].auth_token`, the same as for GET. Body is one object, an array, or `{"events":[...]}`. 202 writes new rows (`accepted` is that count). Duplicate `event_id` → `accepted` 0. 400 invalid payload. 401 missing or bad Bearer. 413 body too large (1 MiB default, or `events.options.max_body_bytes`). 503 dataset writer lock (`Writer lock is busy` / `Writer lock was lost`). `[track]` off → 404.
 
 **Storage.** Next to `[output]`: local `track.jsonl`, or `recommendation_track` on db. Object-store JSONL append is refused (`track.enabled requires output kind = "db" or a local dataset path; object-store JSONL append is not atomic`). `events.ha = true` requires db (`track.enabled with events.ha requires output kind = "db"`).
 
