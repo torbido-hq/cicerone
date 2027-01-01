@@ -232,7 +232,9 @@ def test_rabbitmq_bad_amqp_url_is_a_config_error_without_the_url(monkeypatch, ba
     install_fake_rabbitmq(monkeypatch).url_error = error(url)
     with pytest.raises(ConfigError, match=rf"{prefix}\.options\.amqp_url is not a valid AMQP URL") as caught:
         backend({"amqp_url": url, "queue": "q"}).connect()
-    assert "secret" not in "".join(traceback.format_exception(caught.value))
+    shown = "".join(traceback.format_exception(caught.value))
+    assert "secret" not in shown
+    assert "tcp_options" not in shown
 
 
 def test_rabbitmq_publisher_applies_timeouts(monkeypatch):
