@@ -698,7 +698,6 @@ class DatabaseOutputSink:
                     # The table was dropped: skip pruning, never the rows write; check again later.
                     prune.rollback()
                     self._applied_table_seen = False
-            self._fence.ensure()
             count_savepoint = conn.begin_nested()
             try:
                 value = conn.execute(count_sql).scalar()
@@ -710,7 +709,9 @@ class DatabaseOutputSink:
                     table,
                     exc,
                 )
-                return 0
+                value = 0
+            # After the count, which can be slow: nothing but the commit follows.
+            self._fence.ensure()
         return int(value or 0)
 
     def write_manifest(self, manifest: dict, *, skip_if_newer_than: str | None = None) -> bool:
