@@ -83,6 +83,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- On a SQLite output, an incremental write that fails partway keeps the users'
+  old recommendations, and a failed `item_scores` rebuild keeps the old table.
+  The old rows were deleted and not restored.
 - `POST /recommendations/batch` stamps every user, the batch `generated_at`, impressions, and exposures from one request-scoped manifest time.
 - `POST /recommendations/batch` loads stored rows for the requested users in one reader call per assigned variant.
 - Dashboard lookup keeps the startup availability filters and one items snapshot per request.
