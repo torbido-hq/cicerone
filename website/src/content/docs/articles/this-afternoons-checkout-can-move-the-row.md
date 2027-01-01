@@ -1,8 +1,8 @@
 ---
 title: This afternoon's checkout can move the row
-description: Stripe webhook to Cicerone 0.7 online LightFM. Known-ID purchases write through. GET stays a lookup.
+description: Stripe webhook to Cicerone online LightFM. Known-ID purchases write through. GET stays a lookup.
 date: 2026-08-28
-lastUpdated: 2026-09-04
+lastUpdated: 2027-01-01
 excerpt: A paid Checkout can update an existing recommendation row after a flush. LightFM rewrite still needs known IDs. GET stays a lookup.
 authors:
   - nicholas
@@ -10,7 +10,7 @@ authors:
 
 A paid Stripe Checkout can update an **existing** recommendation row. The checkout request never loads a model. The update is asynchronous: Node maps the webhook, `POST`s Cicerone's event contract, and Cicerone holds the purchase in an in-memory queue until a micro-batch flush. That is write-through recommendation state, not request-path ranking. `GET /recommendations` stays a lookup.
 
-[Cicerone](https://cicerone.dev) 0.7 is the job that already fitted [LightFM](https://making.lyst.com/lightfm/docs/home.html) and wrote the table. The [nightly table](/articles/a-nightly-table-next-to-your-orders/) walkthrough leaves personalized ranks until 03:00 UTC; that remains the right default. This article is the optional `[events.online]` path: Node verifies the Stripe signature and `POST`s Cicerone's event contract. There is no recommendations SDK.
+[Cicerone](https://cicerone.dev) is the job that already fitted [LightFM](https://making.lyst.com/lightfm/docs/home.html) and wrote the table. The [nightly table](/articles/a-nightly-table-next-to-your-orders/) walkthrough leaves personalized ranks until 03:00 UTC; that remains the right default. This article is the optional `[events.online]` path, which arrived in 0.7: Node verifies the Stripe signature and `POST`s Cicerone's event contract. There is no recommendations SDK.
 
 As of 0.8.0, when `[experiment]` is on, incremental popular/latest refresh is the **assigned or promoted variant only**; other variants keep their last batch lists. The assignment story is [The same customer keeps the same list](/articles/the-same-customer-keeps-the-same-list/). Impressions and clicks of what the host rendered are `POST /track`, not `POST /events` — [A fetch is not an impression](/articles/a-fetch-is-not-an-impression/). Metric definitions stay on [evaluation](/evaluation/).
 
@@ -18,14 +18,14 @@ Skip this path when:
 
 - The row must exist before the checkout response returns. Flush is a queue window (default 60s), not request-path inference.
 - The SKUs that matter were listed today. Unknown ids wait for `job.run()`.
-- Stripe retries must not add a second purchase. Persist Stripe's `event.id` yourself ([snippet](#persist-stripe-eventid)). That stops ordinary duplicate deliveries; it is not exactly-once across a lost Cicerone response. Cicerone 0.7's in-memory queue is not a durable purchase key.
+- Stripe retries must not add a second purchase. Persist Stripe's `event.id` yourself ([snippet](#persist-stripe-eventid)). That stops ordinary duplicate deliveries; it is not exactly-once across a lost Cicerone response. Cicerone skips an event it has already applied, but only for 7 days or until the next full job write, and events still queued in memory are lost on restart.
 
 ## What changes
 
 After flush, for users in that micro-batch, in this order:
 
-- popular / latest (and `'__cold_start__'`) can **rewrite** recommendation rows
-- if both ids were already in the last job artifact, `[events.online]` is on, and `[experiment]` is off, Cicerone 0.7 can **re-score** those users against the extra interactions while LightFM weights stay frozen
+- popular / latest can **rewrite** recommendation rows; the `'__cold_start__'` list waits for `job.run()`
+- if both ids were already in the last job artifact, `[events.online]` is on, and `[experiment]` is off, Cicerone can **re-score** those users against the extra interactions while LightFM weights stay frozen
 - once `fit_min_events` known-ID events have piled up since the last `fit_partial`, Cicerone can run LightFM `fit_partial` (a **model update**) and **rewrite** recommendation rows for affected users again
 
 Flush does not imply `fit_partial`. A re-score is not a model update. The homepage can keep doing `SELECT … ORDER BY rank`. Serve `GET /recommendations/{user_id}` is the same rows.
@@ -37,7 +37,7 @@ Flush does not imply `fit_partial`. A re-score is not a model update. The homepa
 - New user ids and new SKUs do not enter LightFM until `job.run()` writes a new artifact.
 - Sequential strategies stay batch. Embedding tables do not grow online.
 - Tonight's job remains authoritative: it refits from the full event log and writes a new artifact.
-- Cicerone does not durably dedupe Stripe events ([snippet](#persist-stripe-eventid)).
+- Your app still has to persist Stripe's `event.id` ([snippet](#persist-stripe-eventid)). Cicerone remembers the events it applied for 7 days at most, and the nightly job clears that record.
 
 ## Architecture
 
@@ -67,8 +67,6 @@ existing recommendation table
 GET /recommendations
 ```
 
-![Stripe to queue to flush to optional frozen re-score to optional LightFM to GET lookup. 202 is queued, not applied. The webhook queue is in-memory. Durable webhook idempotency is the application's Stripe event.id.](/images/afternoon-checkout-architecture.png)
-
 A purchase this afternoon can move a row that already exists. A SKU you listed today still waits for `job.run()` unless that id was already in the artifact. `202` means the events are in the in-memory queue, not that the row has changed.
 
 ## Stripe payment semantics
@@ -90,7 +88,7 @@ Cicerone IDs are yours. They are not automatically Stripe `cus_` / `prod_` / `pr
 | `user_id` | `client_reference_id` | API call: `checkout.sessions.create` |
 | `item_id` | Product `metadata.item_id`, else Price `lookup_key` | Dashboard / API call: `products.create` / `prices.create` |
 | `event_type` | `"purchase"` | Mapper: hard-coded (must exist in `[event_weights]`) |
-| `occurred_at` | `session.created` on paid `completed`; `event.created` on async success | Mapper: Unix seconds (Cicerone 0.7 accepts that) |
+| `occurred_at` | `session.created` on paid `completed`; `event.created` on async success | Mapper: Unix seconds (Cicerone accepts that) |
 | `quantity` | line-item `quantity` | API call: `listLineItems` (`quantity: 5` stays one event) |
 | `event_id` | `{event.id}:{item_id}` | Mapper: per-line Cicerone id, not the durable Stripe webhook key |
 
@@ -107,7 +105,7 @@ Three different things:
 | Layer | What it does | What it does not do |
 | --- | --- | --- |
 | Stripe delivery retries | Stripe reuses `event.id` across retries of the same webhook. That string is the durable **webhook-level** key you persist. | Does not mean Cicerone applied the purchase only once |
-| Cicerone 0.7 webhook queue | Drops a duplicate Cicerone `event_id` (`${stripeEventId}:${itemId}`) while that per-line id is still **pending or in-flight** in this process (current in-memory implementation, not a durable API guarantee) | After flush `ack`, the id is forgotten. A serve-process restart empties the in-memory queue. |
+| Cicerone `event_id` | Drops a duplicate `${stripeEventId}:${itemId}` while that id is pending or in flight. Once applied, the event is recorded with the recommendations write, so a redelivery with the same id and payload is acked and not applied again, even after a restart. | The record lasts 7 days, or until the next full job write clears it. Events still in the in-memory queue are lost on restart. |
 | Durable business-level idempotency | Your store of Stripe `event.id` (or `session.id` once paid) before returning any 2xx | Not provided by this mapper or by `kind = "webhook"`. Not exactly-once if Cicerone accepted the batch and the HTTP response was lost. |
 
 Stripe's `event.id` (`evt_…`) is the webhook-level key. Cicerone's `event_id: ${stripeEventId}:${itemId}` is a **per-line** contract id so two SKUs in one webhook do not collide on `evt_…` alone. It is not a durable purchase key.
@@ -123,7 +121,7 @@ Paid `checkout.session.completed` uses `session.created`; async success uses `ev
 | Paid `completed` | `session.created` | When the Checkout Session was created | When funds settled, or when the webhook arrived |
 | `async_payment_succeeded` | `event.created` | When Stripe created the async-success event | When funds settled, or when Checkout was opened |
 
-Cicerone 0.7 uses `occurred_at` as interaction time (recency / latest). Mixing the two clocks can reorder checkouts. A card session opened at 14:00 and paid at 14:01 is stamped 14:00. A SEPA session opened at 13:00 that succeeds at 16:00 is stamped 16:00. Sorted as interaction time, the later-paid SEPA ranks newer than the earlier card charge. If you need strict temporal ordering, use one consistent clock on both paths, or your own order timestamp.
+Cicerone uses `occurred_at` as interaction time (recency / latest). Mixing the two clocks can reorder checkouts. A card session opened at 14:00 and paid at 14:01 is stamped 14:00. A SEPA session opened at 13:00 that succeeds at 16:00 is stamped 16:00. Sorted as interaction time, the later-paid SEPA ranks newer than the earlier card charge. If you need strict temporal ordering, use one consistent clock on both paths, or your own order timestamp.
 
 ## Line items and quantity
 
@@ -133,7 +131,7 @@ The Checkout event payload does not include the full line list. `listLineItems()
 
 **If a Checkout Session has more than 100 line items, this mapper omits the rest, producing partial purchase ingestion. Raise the `limit` if a session can be larger.**
 
-`quantity: 5` remains **one** Cicerone event with `quantity: 5`. Do not expand it into five purchase events unless you explicitly want five interactions. In Cicerone 0.7, types in `quantity_scaled_events` scale by `log1p(quantity)`.
+`quantity: 5` remains **one** Cicerone event with `quantity: 5`. Do not expand it into five purchase events unless you explicitly want five interactions. Types in `quantity_scaled_events` scale by `log1p(quantity)`.
 
 ## Implementation
 
@@ -258,7 +256,7 @@ export async function POST(request) {
 
 ### Persist Stripe `event.id`
 
-Persist Stripe's webhook-level `event.id` (`evt_…`). That is a different string from Cicerone's per-line `event_id: ${stripeEventId}:${itemId}`. The Cicerone id only keeps two SKUs in one webhook as two rows. In the current 0.7 in-memory webhook source, a duplicate Cicerone `event_id` is dropped only while that id is still pending or in-flight. After flush `ack`, or after a serve restart, the same Stripe `event.id` can be ingested again.
+Persist Stripe's webhook-level `event.id` (`evt_…`). That is a different string from Cicerone's per-line `event_id: ${stripeEventId}:${itemId}`. The Cicerone id only keeps two SKUs in one webhook as two rows. Cicerone recognises a redelivery of an event it has applied for 7 days, or until the next full job write clears the record. After that, the same Stripe event can be applied again. Events still in the in-memory queue are lost on restart, and Stripe won't resend them once it has a 2xx.
 
 Claim Stripe `event.id` **before** `POST /events`. Persist the Stripe `event.id` before returning any 2xx. That prevents ordinary duplicate deliveries (Stripe retries while the first request is still in flight, or retries after you already returned 2xx). It does **not** give exactly-once semantics.
 
@@ -323,12 +321,12 @@ Ignored event types, unpaid `completed`, and an empty mapping return **200** `{ 
 
 Forward locally with `stripe listen --forward-to localhost:3000/api/stripe --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed`.
 
-## Queue / flush / LightFM (Cicerone 0.7)
+## Queue / flush / LightFM
 
 Sequence, in order. Keep the verbs separate: **rewrite** = write recommendation rows; **re-score** = rank known users with **frozen** LightFM weights plus extra interactions; **`fit_partial`** = a **model update** (SGD on LightFM weights). Flush is none of those last two by itself.
 
 1. **202 / queued** — serve took the events into its webhook queue. That queue is in-memory. It is not a durable write, not a row rewrite, and not a model update. The recommendation table is unchanged at this point.
-2. **Flush** — after `batch_size` or `batch_window_seconds` (default 60), popular / latest (and `'__cold_start__'`) can **rewrite** recommendation rows. The serve process that applied the batch calls `reader.refresh()` on success, so dataset `GET` on **that** process can see the write then. Other dataset readers wait for `[serve].refresh_interval_seconds` (default 60). A `db` output is a query. Flush does not run `fit_partial`.
+2. **Flush** — after `batch_size` or `batch_window_seconds` (default 60), popular / latest can **rewrite** recommendation rows of the users in the batch. The serve process that applied the batch calls `reader.refresh()` on success, so dataset `GET` on **that** process can see the write then. Other dataset readers wait for `[serve].refresh_interval_seconds` (default 60). A `db` output is a query. Flush does not run `fit_partial`.
 3. **Conditional frozen re-score** — personalized / item-KNN / content-fallback recommendation rows **rewrite** only when both ids are already in the last job artifact, `[events.online]` is on, and `[experiment]` is off. LightFM weights stay frozen. Known users can be re-scored against the extra interactions. This is not a model update.
 4. **Conditional `fit_partial`** — a **model update**, only after `fit_min_events` known-ID events have piled up since the last `fit_partial`. Default is **100**. A single test purchase does not trigger `fit_partial`. Then **rewrite** recommendation rows for affected users only. Everyone else keeps last night's personalized rows until they show up in a later flush or the cron runs.
 
@@ -336,18 +334,26 @@ The top-K list can stay put even when the flush ran, or even after a frozen re-s
 
 Item factors can drift globally after a real `fit_partial`, but only this flush's users have recommendation rows rewritten. Online extras on top of the artifact stop at `max_extra_interactions` (default 50_000). Cicerone persists the online artifact **after** source `ack`; if that persist fails, serving rows from the flush stay written and the pending fit is dropped.
 
-`[events.online]` **refuses to start** without an artifact in `[output]`. The batch job needs `[job].save_model_artifact = true`. Unknown `event_type`s are dropped; `purchase` must be in `[event_weights]`. An active `[experiment]` skips online LightFM rewrite of recommendation rows on purpose (popular/latest still refresh).
+`[events.online]` **refuses to start** without an artifact in `[output]`. The batch job needs `[job].save_model_artifact = true`. Job and serve both need the same `[output].artifact_hmac_key`, at least 16 bytes: the job signs the artifact with it and serve checks the signature before loading. Without the key, serve stops at config load with `events.online.enabled requires output.artifact_hmac_key`. Unknown `event_type`s are dropped; `purchase` must be in `[event_weights]`. An active `[experiment]` skips online LightFM rewrite of recommendation rows on purpose (popular/latest still refresh).
 
 On the **job** that writes the artifact:
 
 ```toml
 [job]
 save_model_artifact = true
+
+[output]
+# keep your existing kind and options
+artifact_hmac_key = "${OUTPUT_ARTIFACT_HMAC_KEY}"
 ```
 
-On the **serve** process (`config/cicerone.serve.toml` or your local copy), next to the `[output]` / `[serve]` you already have. Omit `events.options.auth_token` to reuse `serve.auth_token`; if you set the key, the env var must be present.
+On the **serve** process (`config/cicerone.serve.toml` or your local copy), next to the `[serve]` you already have. Omit `events.options.auth_token` to reuse `serve.auth_token`; if you set the key, the env var must be present.
 
 ```toml
+[output]
+# keep your existing kind and options
+artifact_hmac_key = "${OUTPUT_ARTIFACT_HMAC_KEY}"
+
 [events]
 enabled = true
 ha = false
@@ -383,7 +389,7 @@ Point Node's `CICERONE_SERVE_TOKEN` at `[serve].auth_token` (same name as [`exam
 | New SKU | LightFM waits for `job.run()` |
 | New user ID | LightFM waits for `job.run()` |
 | Serve restart before flush | In-memory queued events can be lost (Stripe already got 2xx) |
-| Duplicate Stripe event after acknowledgement | Cicerone can ingest it again unless you persist `event.id` ([snippet](#persist-stripe-eventid)) |
+| Duplicate Stripe event after it was applied | Skipped for 7 days or until the next full job write. After that Cicerone applies it again unless you persist `event.id` ([snippet](#persist-stripe-eventid)) |
 | No HTTP response after `POST /events` | Ambiguous: Cicerone may already have accepted the batch. Do not release the claim. Not exactly-once; reconciliation or retry handling if that matters |
 
 ## Testing
@@ -392,7 +398,7 @@ Treat **ingest**, **frozen re-score**, and **`fit_partial`** as three checks. A 
 
 **Ingest.** One test card is enough. The handler returns 202 with your ids in `event_ids`. After the flush window, the incremental manifest's `generated_at` is newer than the purchase. `online_events_dropped_unknown` is how you see Stripe ids that were not in the artifact.
 
-**Frozen re-score.** Known user and known item, `[events.online]` on, `[experiment]` off. Cicerone 0.7 can **rewrite** that user's personalized / item-KNN / content-fallback recommendation rows from extra interactions while weights stay frozen. The top-K can still look unchanged. That is not `fit_partial` and not a model update.
+**Frozen re-score.** Known user and known item, `[events.online]` on, `[experiment]` off. Cicerone can **rewrite** that user's personalized / item-KNN / content-fallback recommendation rows from extra interactions while weights stay frozen. The top-K can still look unchanged. That is not `fit_partial` and not a model update.
 
 **`fit_partial`.** Default `fit_min_events = 100` (known-ID events since the last `fit_partial`, not “100 in one flush”). A single test purchase will not cross that gate. To test the personalized online path including SGD, either send enough known-ID events to reach the configured threshold, or use a **development** serve config with a deliberately lower `fit_min_events`. Do not lower the production threshold just to see the feature work.
 
@@ -409,4 +415,4 @@ If 202 came back clean and nothing personalized changed, check the failure table
 
 - You need the row inside the checkout response. Write-through is a queue plus a flush window (default 60s), not request-path inference.
 - The interesting catalog is SKUs you listed today. Unknown ids never enter LightFM until `job.run()`.
-- Cicerone 0.7's in-memory webhook source does not provide exactly-once purchase semantics; durable Stripe event handling belongs in the application.
+- Cicerone's webhook source does not provide exactly-once purchase semantics; durable Stripe event handling belongs in the application.

@@ -1,17 +1,16 @@
 ---
 title: Silence keeps yesterday's list
-description: A .NET worker replaces each user's SQL Server rows from Cicerone's Kafka publish. A missing user is not a delete. An empty recommendations array is.
+description: A .NET worker that copies Cicerone's Kafka messages into SQL Server, for a storefront that can't reach Cicerone's database.
 date: 2026-09-25
-excerpt: The nightly job publishes one JSON message per user who still has rows. SQL Server keeps anyone the topic did not mention.
+lastUpdated: 2027-01-01
+excerpt: How to keep a recommendations table in SQL Server up to date from Kafka, and why a customer missing from tonight's messages keeps their old rows.
 authors:
   - nicholas
 ---
 
-You have a .NET storefront and SQL Server. Cicerone's database is on another network, and you do not want `HttpClient` on the homepage. You subscribe to `cicerone.recommendations`. A user the topic did not mention tonight keeps yesterday's rows. Only an explicit empty `recommendations` array clears them.
+You have a .NET storefront on SQL Server, and Cicerone's database is on another network. Cicerone can publish each customer's list to Kafka after it writes its own table, and a small worker can copy those lists into yours, so the homepage only ever runs a local `SELECT`.
 
-[Cicerone](https://cicerone.dev) 0.8 can publish after it writes the recommendations table. The Kafka key is `user_id`. The value is one JSON document. Your worker replaces that user's rows in SQL Server. The page only `SELECT`s. There is no recommendations SDK, and there is no Python in the request.
-
-The [nightly table](/articles/a-nightly-table-next-to-your-orders/) post is the other shape: the app joins the table Cicerone just replaced. This post is the shop that cannot see that table.
+If the shop can reach Cicerone's database, the [nightly table](/articles/a-nightly-table-next-to-your-orders/) setup is simpler: join the table and stop there. A copy has one trap that a join doesn't. The nightly job sends a message only for customers who have recommendations, so someone who dropped out tonight gets no message, and your copy still holds yesterday's list.
 
 ```text
 job.run()
@@ -28,9 +27,9 @@ job.run()
         └─ the page: SELECT … ORDER BY rank
 ```
 
-## What arrives
+## Turn publishing on
 
-Turn publishing on. It is gated by the sidecar: the manifest Cicerone writes next to the recommendations table, recording the `generated_at` of the latest write. The batch job can publish with `[events]` off. Serve, if you run it, still reads `[output]`.
+[Cicerone](https://cicerone.dev) publishes since 0.8. It needs the Kafka extra, `pip install 'cicerone-recommender[kafka]'`, and this section in the job's config:
 
 ```toml
 [publish]
@@ -42,9 +41,7 @@ bootstrap_servers = "${KAFKA_BOOTSTRAP_SERVERS}"
 topic = "cicerone.recommendations"
 ```
 
-That needs `pip install 'cicerone-recommender[kafka]'`. `bootstrap_servers` and `topic` are required.
-
-After a successful write, the producer sends one JSON document per user it is publishing. The key is the UTF-8 `user_id`. Who is in that set depends on the write. The body looks like this:
+After a successful write, the job sends one message per customer. The Kafka key is the `user_id`, and the value looks like this:
 
 ```json
 {
@@ -62,42 +59,44 @@ After a successful write, the producer sends one JSON document per user it is pu
 }
 ```
 
-`message_id` is the SHA-256 hex digest of `json.dumps({"user_id": user_id, "recommendations": recommendations}, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()`. That encode is UTF-8. `ensure_ascii` stays at its default, true. `sort_keys` sorts keys inside every object, including each recommendation. It does not sort the list. Row order is the order the rows were written. `reasons` and `variant` are inside that hash when the job wrote those columns, and they appear on a row only then. The Kafka value is a second dump of that object plus `message_id`, with default separators and no `sort_keys`. Do not hash the raw value. The same serialized list is the same id, including an older generation that happens to contain it. A different list is a different id. A non-finite `score` (NaN or an infinity) is refused before any produce, so that call publishes nothing.
+`message_id` is a hash of the user's list, so the same list gets the same id; store it and don't recompute it. The worker uses it to skip a message it has already applied.
 
-The recipe is here so you can confirm two bodies carry the same list when debugging, not so the worker can derive ids. Store `message_id`. Do not recompute it. The same id is a duplicate body. It does not order generations.
+`__cold_start__`, the shared list for guests, arrives as an ordinary message with that string as its `user_id`. Store it like the others.
 
-## Two publishes
+## Which customers get a message
 
-The nightly job and an incremental flush do not mean the same thing when a user is missing. Incremental publishes come from the incremental worker inside the serve process.
+If you also run serve with [incremental events](/incremental-events/), it publishes too, and the two writers treat an empty list differently:
 
-| Write | Who gets a message | `"recommendations": []` |
+| Writer | Who gets a message | When `recommendations` is empty |
 | --- | --- | --- |
-| Nightly `job.run()` | Users who have rows in that write | Not sent. A user who dropped out of the table is silence. |
-| Incremental replace | Users in that replace set | Only when that user has no rows left. Delete those SQL Server rows. A replaced user who still has rows gets a non-empty list. |
+| Nightly job | Every customer with rows in tonight's table | Never sent |
+| Incremental events | Every customer whose rows were just replaced | Sent when the customer has no rows left, so delete theirs |
 
-A flush that does not replace anyone publishes nothing. The prior list stays in Cicerone's table, and it stays in yours.
-
-`__cold_start__` is a `user_id` like any other. If that sentinel has rows in the write, you get a message. Store it. An incremental clear of the sentinel is `"recommendations": []`. Silence is a user you already stored and the topic did not mention. That is not cold start.
-
-Leave `[experiment]` off for this worker. With it on, one message holds every variant row that write contained. With fixed allocation, that is every named recipe. With Thompson sampling, it is the two recipes currently being compared. `variant` is the recipe name. The worker does not know which list Alice was assigned. [Serve](/articles/the-same-customer-keeps-the-same-list/) does. If any row has `variant`, log it, commit the offset, and do not insert.
+So an empty array means "delete this customer's rows", and no message means "nothing to say about this customer".
 
 ## The worker
 
-One consumer group owns the SQL table. The group id is yours. Cicerone does not set one. A second group writing the same table will race. The key keeps one user on one partition, so this group sees that user in offset order.
+The worker replaces one customer's rows in a transaction, records the `message_id` in the same transaction, and then commits the Kafka offset. If it crashes in between, Kafka delivers the message again, the id matches, and nothing is written twice.
 
-The nightly job and the incremental worker are two producers. Set `job.trigger.lock_backend` to `postgres` or `redis`. The default `in_process` lock is not visible to the incremental worker, so an incremental clear and a delayed nightly list for the same user can be appended in either order. `ApplyAsync` treats any new `message_id` as the latest body, so a clear followed by an older non-empty list puts the rows back.
+Create both tables first. Two `nvarchar(128)` columns fit SQL Server's 900-byte limit for a clustered key, so check that limit before you widen them.
 
-```toml
-[job.trigger]
-lock_backend = "redis"
-redis_url = "${CICERONE_LOCK_REDIS_URL}"
+```sql
+CREATE TABLE cicerone_recommendations (
+    user_id nvarchar(128) NOT NULL,
+    item_id nvarchar(128) NOT NULL,
+    rank int NOT NULL,
+    score float NOT NULL,
+    source nvarchar(64) NOT NULL,
+    CONSTRAINT pk_cicerone_recommendations PRIMARY KEY (user_id, item_id)
+);
+
+CREATE TABLE cicerone_recommendation_messages (
+    user_id nvarchar(128) NOT NULL PRIMARY KEY,
+    message_id char(64) NOT NULL
+);
 ```
 
-`redis_url` is required for that backend. Postgres is the other shared lock: `lock_backend = "postgres"` needs `postgres_url`, unless `[output].kind = "db"` and `[output.options].database_url` is set. With either shared lock, the incremental worker skips writes while the job holds it, and the job publishes before it releases it. An incremental publish that waited for the lock is appended after that job's messages. A consumer that does not rewind applies them in that order. A rewind can still replay an older body and undo a clear. This payload has no generation timestamp, so the worker cannot reject that replay.
-
-Commit the offset after the SQL transaction commits. `EnableAutoCommit` stays false. The same `message_id` is a no-op, and you still commit the offset. That includes a second copy of an empty array. A crash after the SQL commit and before the offset commit redelivers the body. The id matches, the transaction writes nothing, and then you commit the offset. A null or empty Kafka value, a body that does not deserialize, a missing `user_id`, `message_id`, or `recommendations` array, a null row, a null or empty `item_id` or `source`, a null `rank` or `score`, or any row with `variant` is parked before any SQL: log it and commit the offset. Do not insert those rows. A truncation (SQL 8152 or 2628) or a duplicate `(user_id, item_id)` is the same park, from the SQL catch. SQL 515 stays there as a backstop. A deadlock or a dropped connection is not. That offset stays uncommitted, the process exits, and the next start reads the record again. Shutdown cancels `Consume` or the in-flight SQL call. That transaction rolls back, and that offset is not committed. Close leaves the group, so the partition is reassigned immediately.
-
-`Confluent.Kafka` and `Microsoft.Data.SqlClient`. .NET 8.
+The code targets .NET 8 with the `Confluent.Kafka` and `Microsoft.Data.SqlClient` packages.
 
 ```csharp
 using System.Text.Json;
@@ -126,80 +125,52 @@ Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 
 while (!cts.IsCancellationRequested)
 {
-    ConsumeResult<string, string> record;
     try
     {
-        record = consumer.Consume(cts.Token);
+        var record = consumer.Consume(cts.Token);
+        var problem = Validate(record.Message?.Value, out var message)
+            ?? await ApplyAsync(sql, message!, cts.Token);
+        if (problem is not null)
+        {
+            Console.Error.WriteLine($"park {record.TopicPartitionOffset}: {problem}");
+        }
+        consumer.Commit(record);
     }
     catch (OperationCanceledException)
     {
         break;
     }
-    if (record.Message?.Value is not string json || json.Length == 0)
-    {
-        Console.Error.WriteLine($"park {record.TopicPartitionOffset}: empty message");
-        consumer.Commit(record);
-        continue;
-    }
-    RecommendationMessage? message;
+}
+
+consumer.Close();
+
+// Returns why the message can't be applied, or null when it is fine.
+static string? Validate(string? json, out RecommendationMessage? message)
+{
+    message = null;
+    if (string.IsNullOrEmpty(json)) return "empty message";
     try
     {
         message = JsonSerializer.Deserialize<RecommendationMessage>(json);
     }
     catch (JsonException ex)
     {
-        Console.Error.WriteLine($"park {record.TopicPartitionOffset}: {ex.Message}");
-        consumer.Commit(record);
-        continue;
+        return ex.Message;
     }
-    if (message is null || message.Recommendations is null)
+    if (string.IsNullOrEmpty(message?.UserId) || string.IsNullOrEmpty(message.MessageId))
+        return "missing user_id or message_id";
+    if (message.Recommendations is null) return "missing recommendations";
+    foreach (var row in message.Recommendations)
     {
-        Console.Error.WriteLine($"park {record.TopicPartitionOffset}: missing recommendations");
-        consumer.Commit(record);
-        continue;
+        if (row is null || string.IsNullOrEmpty(row.ItemId) || string.IsNullOrEmpty(row.Source)
+            || row.Rank is null || row.Score is null)
+            return "incomplete recommendation row";
+        if (row.Variant is not null) return "experiment rows need serve to pick a variant";
     }
-    if (string.IsNullOrEmpty(message.UserId) || string.IsNullOrEmpty(message.MessageId))
-    {
-        Console.Error.WriteLine($"park {record.TopicPartitionOffset}: missing user_id or message_id");
-        consumer.Commit(record);
-        continue;
-    }
-    if (message.Recommendations.Exists(row => row is null))
-    {
-        Console.Error.WriteLine($"park {message.UserId}: null recommendation row");
-        consumer.Commit(record);
-        continue;
-    }
-    if (message.Recommendations.Exists(row =>
-            string.IsNullOrEmpty(row.ItemId)
-            || string.IsNullOrEmpty(row.Source)
-            || row.Rank is null
-            || row.Score is null))
-    {
-        Console.Error.WriteLine($"park {message.UserId}: null recommendation column");
-        consumer.Commit(record);
-        continue;
-    }
-    if (message.Recommendations.Exists(row => row.Variant is not null))
-    {
-        Console.Error.WriteLine($"park {message.UserId}: variant rows belong to serve assignment");
-        consumer.Commit(record);
-        continue;
-    }
-    try
-    {
-        await ApplyAsync(sql, message, cts.Token);
-    }
-    catch (OperationCanceledException)
-    {
-        break;
-    }
-    consumer.Commit(record);
+    return null;
 }
 
-consumer.Close();
-
-static async Task ApplyAsync(string sql, RecommendationMessage message, CancellationToken ct)
+static async Task<string?> ApplyAsync(string sql, RecommendationMessage message, CancellationToken ct)
 {
     await using var connection = new SqlConnection(sql);
     await connection.OpenAsync(ct);
@@ -207,11 +178,13 @@ static async Task ApplyAsync(string sql, RecommendationMessage message, Cancella
     try
     {
         await ApplyInTransactionAsync(connection, tx, message, ct);
+        return null;
     }
+    // Null, duplicate key or value too long: retrying can't help.
     catch (SqlException ex) when (ex.Number is 515 or 2601 or 2627 or 2628 or 8152)
     {
-        Console.Error.WriteLine($"park {message.UserId}: SQL {ex.Number} {ex.Message}");
         await tx.RollbackAsync(ct);
+        return $"{message.UserId}: SQL {ex.Number} {ex.Message}";
     }
 }
 
@@ -252,8 +225,8 @@ static async Task ApplyInTransactionAsync(
             connection, tx);
         insert.Parameters.AddWithValue("@user_id", message.UserId);
         insert.Parameters.AddWithValue("@item_id", row.ItemId);
-        insert.Parameters.AddWithValue("@rank", row.Rank.Value);
-        insert.Parameters.AddWithValue("@score", row.Score.Value);
+        insert.Parameters.AddWithValue("@rank", row.Rank!.Value);
+        insert.Parameters.AddWithValue("@score", row.Score!.Value);
         insert.Parameters.AddWithValue("@source", row.Source);
         await insert.ExecuteNonQueryAsync(ct);
     }
@@ -290,27 +263,23 @@ sealed record RecommendationRow(
     [property: JsonPropertyName("variant")] string? Variant);
 ```
 
-An empty `recommendations` array passes those checks, deletes that user's rows, inserts nothing, writes the marker, and commits. Then the offset is committed. That is the incremental clear. The nightly job does not send that array for a user it dropped. The same id delivered again commits no row changes. A truncation (SQL 8152 or 2628) or a duplicate key calls `RollbackAsync` before `CommitAsync`, so a failed clear does not leave the user half-deleted. The offset is what gets committed.
+Messages that can never succeed are parked: the worker logs the reason, commits the offset and moves on. That covers malformed JSON, missing fields, values too long for a column and duplicate items. Any other SQL error, such as a deadlock or a lost connection, stops the process with the offset uncommitted, so run it under something that restarts it and it will read the same message again.
 
-```sql
-CREATE TABLE cicerone_recommendations (
-    user_id nvarchar(128) NOT NULL,
-    item_id nvarchar(128) NOT NULL,
-    rank int NOT NULL,
-    score float NOT NULL,
-    source nvarchar(64) NOT NULL,
-    CONSTRAINT pk_cicerone_recommendations PRIMARY KEY (user_id, item_id)
-);
+Use one consumer group for this table. Kafka keeps each customer on one partition, so the group sees that customer's messages in order.
 
-CREATE TABLE cicerone_recommendation_messages (
-    user_id nvarchar(128) NOT NULL PRIMARY KEY,
-    message_id char(64) NOT NULL
-);
+### If you also run incremental events
+
+The job and serve are then two producers, and by default neither can see the other's lock. An older nightly list could land after a newer live update and overwrite it. Give them a shared lock, in both configs:
+
+```toml
+[job.trigger]
+lock_backend = "redis"
+redis_url = "${CICERONE_LOCK_REDIS_URL}"
 ```
 
-Two `nvarchar(128)` key columns are 512 bytes, under SQL Server's 900-byte index limit. Do not widen them past that limit. A value that does not fit is SQL 8152 or 2628. The worker parks that offset. SQL 515 is a null. SQL 2601 and 2627 are a duplicate key. SQL 1205, a timeout, or a dropped connection is not parked.
+`lock_backend = "postgres"` works too. **Don't rewind the consumer group past messages it has already applied.** They carry no timestamp, so the worker would accept an old list as the newest one. The next nightly run repairs the customers it publishes.
 
-The page reads the marker and the rows in one statement. Two selects can straddle a commit: the first can see no marker and the second can see zero rows, and the page would treat a clear as never seen.
+## Read it from the page
 
 ```sql
 SELECT m.message_id, r.item_id, r.rank, r.score, r.source
@@ -320,41 +289,22 @@ WHERE m.user_id = @userId
 ORDER BY r.rank;
 ```
 
-No result means no message has ever been applied for that user, so run this same statement for `__cold_start__`. If the sentinel has no result, or its `item_id` is null, show nothing. Do not treat that as silence. A result whose `item_id` is null means an explicit clear was applied, so show nothing. That is not cold start, and it is not silence. Silence is not a separate result. It is those same rows, because the topic sent nothing later. Those rows are the last list this worker applied. If the topic has been silent about the user since then, that is yesterday's list, and it can be older than what Cicerone's own table holds.
+The query reads the message id and the rows together, so the page never sees half an update:
 
-This page does not copy Serve. A clear stays empty. `GET /recommendations/{user_id}` substitutes `__cold_start__` when the user has no rows, and returns 404 if the sentinel is empty too.
+- **No result:** no message ever arrived for this customer. Run the query again for `__cold_start__`.
+- **One row with a null `item_id`:** the customer's list was cleared. Show nothing, or your own bestsellers.
+- **Rows:** the last list that arrived. It may be older than last night's run if the customer has since dropped out.
 
-## After the write
+Serve handles a customer without rows differently: it answers with the guest list, and if that is empty too, with another customer's list and `fallback: true`.
 
-Publish runs only when the recommendations write succeeded and this run's `generated_at` equals the latest manifest's. Any other latest manifest logs `Skipping publish: recommendations were superseded`, including a manifest that has no `generated_at`. Incremental logs `Skipping incremental publish: recommendations were superseded`. If the manifest is missing or the read fails, nothing is produced. Nightly logs `Skipping publish: could not confirm sidecar generation`. Incremental logs `Skipping incremental publish: could not confirm sidecar generation`.
+## When a publish fails
 
-Connect, delivery, timeout, and a non-finite score are logged and left there:
+The table and the Kafka messages are written one after the other, so a broker problem can leave your copy behind Cicerone's table. The job still counts as successful and logs `Publish failed after successful write`. Alert on that line, because the job doesn't send those messages again; the next nightly run sends new ones. Incremental events log `Incremental publish failed after successful write` and retry about every 30 seconds for as long as the process runs.
 
-```text
-Publish failed after successful write
-Incremental publish failed after successful write
-```
+Cicerone also skips publishing when a newer write has replaced the one it was about to send, and logs `Skipping publish: recommendations were superseded`. There is nothing to fix in that case.
 
-The job stays successful when publish logs one of those lines. `apply` returns, and the incremental worker acks the flush. The recommendation write is already done. The table write and the produce are not one transaction. A timeout or a delivery error can leave some users from that flush on the topic and not others. A non-finite score cannot: that call produces nothing. SQL Server can sit on the previous message for anyone this flush did not land. Cicerone's table already has the write.
+## When this is the wrong tool
 
-`LockLostError` and `WriterLockBusyError` during publish are not those log lines. They leave `apply`, and the incremental worker nacks the batch. The recommendation write is not rolled back. On the nightly job both are re-raised, the manifest is marked failed, and the table write stands.
-
-Operator detail is in [incremental events](/incremental-events/).
-
-## When you should not do this
-
-You share Cicerone's database. Join it. A nightly replace drops the user in the same write. This topic will not.
-
-The storefront can call `GET /recommendations/{user_id}`. That response is the current list, or `__cold_start__` when the user has no rows. If the sentinel is empty too, the status is 404. That fallback is Serve. The SQL page above stays empty after a clear. You do not keep a second copy, and you do not invent a delete rule.
-
-You turned `[experiment]` on. Assignment is a hash in serve. This JSON is every variant row that write contained.
-
-You wanted the topic to be the source of truth. It is a copy, produced after the table, skipped when the generation is stale, and incomplete when produce fails.
-
-## In the morning
-
-Alice had twenty rows last night. Tonight's job did not put her in its write. Kafka said nothing. Her marker and her twenty rows stay. The page shows the twenty.
-
-Bob's incremental flush cleared him. His message has `"recommendations": []`. The rows are gone. The marker stays, so the page shows nothing. It does not read `__cold_start__`.
-
-Silence keeps yesterday's list. The empty array is the clear, and the nightly publish does not send it for someone who disappeared.
+- The storefront can reach Cicerone's database. Join the table, and customers who drop out disappear in the same write.
+- The storefront can call Cicerone over HTTP. `GET /recommendations/{user_id}` always reads the current table, and you have no copy to maintain.
+- You run an `[experiment]`. Each message then holds the rows of every variant, and only [serve](/articles/the-same-customer-keeps-the-same-list/) knows which one a customer was assigned. The worker above parks those messages.
