@@ -1,75 +1,33 @@
 ---
 title: A fetch is not an impression
-description: "GET /recommendations is a lookup. Quality CTR counts impression rows: host POST /track, or serve.log_impressions on returned GET items. A click matches a prior (user, item) inside the window."
+description: How to measure click-through on a recommendations widget by reporting what the page showed, with a Laravel example.
 date: 2026-09-17
 lastUpdated: 2027-01-01
-excerpt: log_impressions counts every returned GET item. The Blade widget POSTs /track when it renders. A tap sent to /events is not a Quality click.
+excerpt: Counting API calls overstates how often shoppers saw a product. Report impressions and clicks from the page, and Cicerone works out the click-through rate.
 authors:
   - nicholas
 ---
 
-You want click-through on the homepage widget. You turn on `serve.log_impressions` and have Laravel `Http::get` the serve API. Horizon warms the same URL for last week's buyers. A health check hits it too. You did not measure what shoppers saw. With `serve.log_impressions`, you turned fetches into impression rows.
+You want to know how often shoppers click the recommendations on your homepage. Counting calls to the recommendations API gives the wrong answer, because a cache warmer, a health check and a retry all fetch lists that no shopper sees. Your page has to report what it showed, and Cicerone can turn those reports into a click-through rate.
 
-`GET /recommendations/{user_id}` **returns** a list. `SELECT … ORDER BY rank` **returns** a list. Prefetch returns the same list. A health check returns it again. None of those prove a shopper saw a SKU.
+The example is Laravel, and the list can come from the SQL join in the [nightly table](/articles/a-nightly-table-next-to-your-orders/) walkthrough or from `GET /recommendations/{user_id}`.
 
-Cicerone cannot see Blade. A **host-reported impression** is a `/track` row the host sends after it paints the widget. The host has to report it.
+## What to send
 
-```text
-recommendation lookup
-        │
-        ├─ SELECT … ORDER BY rank
-        │     or GET /recommendations/{user_id}
-        ▼
-items the host will render
-        │
-        ▼
-Blade renders the widget
-        │
-        ▼
-POST /track   kind=impression
-        │
-user taps a SKU
-        │
-        ▼
-POST /track   kind=click
-        │
-        ▼
-Quality
-```
+Your app sends two kinds of report to `POST /track`:
 
-## Returned is not rendered
+- an **impression** for each product the widget showed, with its position
+- a **click** when the shopper taps one
 
-Four facts, then stop collapsing them.
+Purchases need no extra call. Cicerone reads them from the same order data the nightly job uses.
 
-| What happened | What Cicerone has |
-| --- | --- |
-| Serve **returned** items on GET (after `limit` / `k` and `category`) | A lookup. Not a host-reported impression. |
-| Blade **rendered** those items on the homepage | Still no host-reported impression. Cicerone did not see the paint. |
-| Host `POST /track` with `kind` `impression` | An impression row. Quality counts it. The host claimed the SKU was shown. |
-| `serve.log_impressions = true` | Serve writes an impression row per **returned** GET item, on a background task. New `uuid4` per item, every GET. Not render-aware. |
+`POST /events` is a different endpoint. It feeds purchases and other events into the recommendations, as in the [checkout article](/articles/this-afternoons-checkout-can-move-the-row/), and nothing sent there appears in the click-through rate. In the same way, clicks sent to `/track` never train the model.
 
-`log_impressions` turns returned GET items into impression rows. It does not wait for Blade. Prefetch, a GET retry, and items the widget never painted are still rows. The GET can already be **200** before the write runs. Leave the flag off unless you mean that.
+Serve has a shortcut called `log_impressions`, which records an impression for every product it returns. It counts fetches, with all the problems above, so leave it off if you report impressions yourself.
 
-That is not “the shopper looked at rank 3.” Cicerone never sees the DOM. A host-reported impression is the host saying it showed the SKU.
+## Turn tracking on
 
-The [nightly table](/articles/a-nightly-table-next-to-your-orders/) walkthrough already said `source` only tells you which list won. The [checkout](/articles/this-afternoons-checkout-can-move-the-row/) post already said impressions and clicks are `POST /track`, not `POST /events`.
-
-## Four nouns
-
-| Noun | Wire | What it is |
-| --- | --- | --- |
-| **Event** | `POST /events` | Training or incremental row. `event_type` must be enabled in `[event_weights]` to affect training. Not a Quality click. |
-| **Impression** | `kind=impression` (host `/track` or `log_impressions`) | A stored `kind=impression` row. It comes from a host `/track` POST or `log_impressions`. Rank ≥ 1. Quality counts it. |
-| **Click** | `POST /track` `kind=click` | Host-reported tap. CTR needs a matching impression. |
-| **Conversion** | `[input]` + Quality | An `[input]` row (default type `purchase`) attributed to a prior impression or a matched click. Attribution result. Still an input **event**. |
-
-`POST /events` exists only when `[events]` is on and `kind = "webhook"`. A purchase on the Stripe path can still be an **event**. That is not an impression and not a Quality click.
-
-The `/track` JSON field is named `events`. Those objects are track rows.
-
-## Turn `/track` on
-
-`[track]` is off by default. `serve.log_impressions` is off by default. The flag is a `ConfigError` without the table: `serve.log_impressions requires track.enabled = true`.
+Add this to the config of the serve process, which receives the reports, and of the dashboard, which shows the result:
 
 ```toml
 [track]
@@ -79,15 +37,13 @@ enabled = true
 # min_impressions = 100
 ```
 
-The serve process that accepts `POST /track` needs that table. A SQL-join shop can skip GET. It cannot skip serve if it wants `/track`. Put `[track]` on the job if tonight's run should write `track_eval`. Put it on the dashboard config to show Quality. Snapshot versus live is in Reference.
+Add it to the nightly job too if you want the job to save a report with each run. The dashboard then shows that saved report until the next run; otherwise it calculates the numbers when you open the page.
 
-`[track]` off means the route is not mounted. That is 404, not a silent drop. HTTP, storage, `events.ha`, and lock errors are in Reference.
+You need a running serve process for `/track` even if your homepage reads the table with SQL. The reports are stored next to your `[output]`: in a table for a database, or in `track.jsonl` for a local folder. S3 is not supported.
 
-## Report the impression
+## Report impressions
 
-Laravel is the host here because the earlier posts already used Rails and Node. The [nightly](/articles/a-nightly-table-next-to-your-orders/) `SELECT` does not need to become a GET.
-
-Stamp **one** render time. Build the list from the rows Blade will paint. Retry that same POST. Do not stamp again.
+Send the impressions when the page renders, using the same rows the template prints:
 
 ```php
 use Illuminate\Support\Facades\Http;
@@ -127,28 +83,22 @@ $occurredAt = now()->utc()->format('Y-m-d\TH:i:s\Z');
 postTrack(impressionRows((string) $user->id, $painted, $occurredAt));
 ```
 
-`$painted` is what Blade echoes, not the full `SELECT`. The same `$occurredAt` sits on every row of this render, and inside every `event_id`. A retry of this array is the same ids. A later page view stamps a new `$occurredAt` and writes new rows. Omit the stamp from that constructed `event_id` and every repeat view of last night's list collapses to one impression. Omit `event_id` entirely and Cicerone derives the id from the normalized event fields, including `occurred_at`. A new stamp is a new row.
+`$painted` holds only the products on the page, so if the query returned twenty and the widget shows eight, pass the eight.
 
-`event_id` (or `idempotency_key`) is the idempotency id. Omit it and Cicerone hashes `kind`, `user_id`, `item_id`, `occurred_at`, `rank`, `variant`, `experiment_id`, `generated_at`. Rebuild `now()` on retry and you get a new row. A duplicate `event_id` comes back **202** with `accepted` 0 and `event_ids` `[]`. That is a successful retry, not a failed render. Report every non-2xx. The homepage still renders.
+Cicerone stores each `event_id` once. Here the id includes the render time, so sending the same array again after a timeout changes nothing, and the next page view counts as new. Create the timestamp once per render and reuse it for retries.
 
-## Report the click
+A failed report shouldn't break the homepage, so `postTrack` only logs it. To keep the page fast, call it from a queued job or after the response is sent.
 
-Same path. Rank is optional. CTR still needs a prior impression of that `(user_id, item_id)`.
+## Report clicks
 
-Mint the id **once**, in the browser, at tap time. POST it to Laravel. Do not POST `/track` from the browser.
-
-| What | `event_id` |
-| --- | --- |
-| One tap | One `crypto.randomUUID()` |
-| Retry of that request | The same id |
-| A second tap | A new id |
+Create the id in the browser when the shopper taps, and send it to your own app, which keeps the serve token private:
 
 ```js
 const eventId = crypto.randomUUID();
 await fetch('/cicerone/click', {
   method: 'POST',
   headers: {'Content-Type': 'application/json'},
-  body: JSON.stringify({ item_id, user_id, event_id: eventId }),
+  body: JSON.stringify({ item_id, event_id: eventId }),
 });
 // retry this request with the same eventId
 ```
@@ -158,13 +108,12 @@ public function click(Request $request)
 {
     $data = $request->validate([
         'item_id' => ['required', 'string'],
-        'user_id' => ['required', 'string'],
         'event_id' => ['required', 'string'],
     ]);
     $occurredAt = now()->utc()->format('Y-m-d\TH:i:s\Z');
     postTrack([[
         'kind' => 'click',
-        'user_id' => $data['user_id'],
+        'user_id' => (string) $request->user()->id,
         'item_id' => $data['item_id'],
         'occurred_at' => $occurredAt,
         'event_id' => $data['event_id'],
@@ -173,76 +122,34 @@ public function click(Request $request)
 }
 ```
 
-This example is best-effort: `postTrack` reports a non-2xx; the click action still returns 204. Do not mint `event_id` from `now()` in the controller. That makes every retry a new row.
+If the browser retries, it must send the same `event_id`. A second tap gets a new one. Taking the customer from the session, as here, also stops a visitor from reporting clicks for someone else.
 
-Do not `POST /events` with `event_type = "click"` unless you mean a training **event**. Track rows never enter `[event_weights]`. The checkout mapper stays on `/events`. This mapper stays on `/track`.
+## How the rate is calculated
 
-## How Quality counts
+The Quality page in the dashboard shows the share of impressions that were clicked. A click counts when the same customer was shown the same product earlier, within 24 hours by default (`attribution_window_hours`). If there were several impressions, it is matched to the latest one before the click. Clicks without an earlier impression are stored and left out of the rate.
 
-CTR is **matched click rows / impression rows**.
+Two taps on the same impression count once, so the rate never goes above 100%.
 
-- A click matches the **latest earlier** impression of the same `(user_id, item_id)`.
-- The join is `occurred_at`. Rank is not in the join.
-- The delta must be `0 ≤ Δt ≤ attribution_window_hours` (default 24).
-- A click with no such impression is stored. It does not enter the numerator.
-- Two matched clicks on one impression count as two. CTR is not capped at 1.
+The page also shows two conversion rates: purchases after a click, and purchases after an impression with or without a click. Both are divided by impressions, and each impression counts for at most one purchase.
 
-A **conversion** is an `[input]` row Quality attributes to a prior impression (view-through) or a matched click (click-through). Click-through joins the conversion to that matched click, then applies the same window from the click. Conversions **are** capped at impressions. **CVR (click)** and **CVR (view)** are those two attribution paths, not a third noun. Both use impression rows as the denominator.
+These numbers tell you what shoppers did after seeing a product. To find out whether the recommendations caused it, compare two lists on separate groups of customers, as in [The same customer keeps the same list](/articles/the-same-customer-keeps-the-same-list/).
 
-Quality CTR is a matched-click ratio inside a wall-clock window. It is not causal lift. `[job.eval]` replay is HitRate and friends on last night's lists against later `[input]` events. That is not CTR.
+## If the numbers look wrong
+
+| What you see | Likely cause |
+| --- | --- |
+| `/track` returns 404 | `[track]` is off in the serve config |
+| `/track` returns 401 | The token differs from `[serve].auth_token` |
+| `/track` returns 400, `impression requires rank >= 1` | An impression was sent without a position |
+| 202 with `accepted` 0 | That `event_id` is already stored, which is normal for a retry |
+| Far more impressions than page views | `log_impressions` is on, or each retry creates a new timestamp |
+| Far fewer impressions than page views | The `event_id` has no render time, so repeat views collapse into one |
+| Clicks are stored but the rate stays at zero | No earlier impression for the same customer and product, or the window has passed |
+| New reports don't show up | The job saved a report; the page updates after its next run |
+
+The full rules are in [evaluation](/evaluation/).
 
 ## When this is the wrong tool
 
-- You wanted PostHog, GA, or a pixel on the storefront. Different product. Cicerone never sees the DOM.
-- You wanted taps to train the ranker. That is `POST /events` with an `event_type` in `[event_weights]`, not `/track`.
-- You wanted request-path ranking. Serve GET stays a lookup.
-
-## After a week
-
-Horizon still prefetches. Blade still POSTs `/track` when the widget is on the page. A tap still POSTs a **click**. Quality still matches `(user_id, item_id)` inside the window.
-
-A fetch is not proof that a shopper saw an item. The POST from the widget is the host's report that it rendered one.
-
-<details>
-<summary>Reference</summary>
-
-The knobs and failure modes if you are wiring this up. The product page is [evaluation](/evaluation/).
-
-**Normalize.** Required: `kind`, `user_id`, `item_id`, `occurred_at`. `kind` is `impression` or `click` (case folded). Impression requires `rank` ≥ 1. Click rank is optional. `occurred_at` is ISO-8601 with timezone (`Z` or an offset) or Unix epoch seconds. `event_id` or `idempotency_key` is optional; else a uuid5 of those fields plus `variant` / `experiment_id` / `generated_at`. Impression without `rank` is 400: `impression requires rank >= 1`.
-
-**HTTP.** The Bearer token is required: `[serve].auth_token`, the same as for GET. Body is one object, an array, or `{"events":[...]}`. 202 writes new rows (`accepted` is that count). Duplicate `event_id` → `accepted` 0. 400 invalid payload. 401 missing or bad Bearer. 413 body too large (1 MiB default, or `events.options.max_body_bytes`). 503 dataset writer lock (`Writer lock is busy` / `Writer lock was lost`). `[track]` off → 404.
-
-**Storage.** Next to `[output]`: local `track.jsonl`, or `recommendation_track` on db. Object-store JSONL append is refused (`track.enabled requires output kind = "db" or a local dataset path; object-store JSONL append is not atomic`). `events.ha = true` requires db (`track.enabled with events.ha requires output kind = "db"`).
-
-**Quality.** CTR = matched click rows / impression rows (uncapped). Match is latest prior impression, same `(user_id, item_id)`, 0 ≤ Δt ≤ window. Rank is not in the join. `source` / `variant` breakdowns use columns on the impression, filled from the POST when present or joined from recommendation rows. CVR click / CVR view cap conversions at impressions; both denominators are impressions. `min_impressions` default 100 gates experiment Promote for `ctr` / `conversion`; it does not hide Quality. `[job.eval]` is replay, not CTR. Experiments CIs are a mixture bound; that page is [The same customer keeps the same list](/articles/the-same-customer-keeps-the-same-list/). Dashboard `[track]` off hides a track-only snapshot when `served_eval` is missing. Default conversion type is `purchase` when `conversion_event_types` is empty and `primary_metric` is `weighted`, `ctr`, or `conversion`; otherwise it is `primary_metric`.
-
-**Common mistakes.**
-
-| You did | What happens |
-| --- | --- |
-| `POST /track` from Blade | 202. New `event_id`s are written. Duplicates are skipped. |
-| `POST /events` with a tap | Only if the webhook is mounted: ingested as an **event**. Quality does not see a **click**. Otherwise 404. |
-| `GET /recommendations` | Lookup. No impression row unless `log_impressions` is on. |
-| `log_impressions = true` | One impression row per returned item, background task, new `uuid4` per item every GET. 200 does not mean the write landed. |
-| Impression, no `rank` | 400 `impression requires rank >= 1`. |
-| Click, no prior impression | Row stored. That tap is not in the CTR numerator. |
-| Click before that impression | No match to that later row. An older impression in the window can still match. |
-| Click 25h later | Outside the default window. No match. |
-| Job with `[track]` writes a `track_eval` object | Live does not run. "As of" is the previous recommendations `generated_at`. Later POSTs wait. |
-| No `track_eval` object, dashboard `[track]` on | Quality computes live. |
-| Dashboard `[track]` off, no `served_eval` | "No impressions yet." even if a snapshot file exists. |
-| `[track]` off on serve | `POST /track` is 404. |
-
-**Failures.**
-
-| What you did | What happens |
-| --- | --- |
-| `log_impressions` without `[track]` | `ConfigError`: `serve.log_impressions requires track.enabled = true`. |
-| Track on S3/object store | `ConfigError`: append is not atomic. |
-| `events.ha` + local dataset | `ConfigError`: `track.enabled with events.ha requires output kind = "db"`. |
-| Naive `now()` and no `event_id` | Every retry is a new row. |
-| Constructed `event_id` without a render stamp | Repeat views of the same list share one impression. |
-| `log_impressions` GET retry | New `uuid4` per returned item. New rows. |
-| Stored `track_eval` object after a job | Live Quality does not run. Wait for the next job. |
-
-</details>
+- You want page analytics, funnels or session recordings. Use PostHog, Google Analytics or similar.
+- You want clicks to change the recommendations. Send them to `POST /events` and give the event type a weight in `[event_weights]`.
