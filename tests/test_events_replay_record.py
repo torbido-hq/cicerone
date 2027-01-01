@@ -12,6 +12,7 @@ from support.prometheus_metrics import registry_metric_value
 from support.settings import local_output
 
 from cicerone.config import IOSettings, make_settings
+from cicerone.events.base import has_ephemeral_event_ids
 from cicerone.events.buffer import MicroBatchBuffer
 from cicerone.events.normalize import normalize_event
 from cicerone.events.updater import IncrementalUpdater, event_replay_key
@@ -50,7 +51,7 @@ def _worker(
         MicroBatchBuffer(
             batch_size=batch_size,
             batch_window_seconds=60.0,
-            fingerprint_dedupe=source.ephemeral_event_ids,
+            fingerprint_dedupe=has_ephemeral_event_ids(source),
         ),
         updater,
     ), updater

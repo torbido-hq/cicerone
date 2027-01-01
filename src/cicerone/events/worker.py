@@ -11,7 +11,7 @@ from cicerone.config.constants import (
     DEFAULT_EVENTS_HEARTBEAT_SECONDS,
     DEFAULT_EVENTS_POLL_INTERVAL_SECONDS,
 )
-from cicerone.events.base import EventSource, NormalizedEvent
+from cicerone.events.base import EventSource, NormalizedEvent, has_ephemeral_event_ids
 from cicerone.events.buffer import MicroBatchBuffer
 from cicerone.events.errors import (
     EVENT_APPLY_ERRORS,
@@ -81,7 +81,7 @@ class EventWorker:
         poll_without_lock: bool = False,
         heartbeat_interval_seconds: float = DEFAULT_EVENTS_HEARTBEAT_SECONDS,
     ):
-        if source.ephemeral_event_ids and not buffer.fingerprint_dedupe:
+        if has_ephemeral_event_ids(source) and not buffer.fingerprint_dedupe:
             raise ValueError(
                 "source has ephemeral event ids; build its MicroBatchBuffer with fingerprint_dedupe=True"
             )
@@ -106,7 +106,7 @@ class EventWorker:
         self._retry_acks: list[NormalizedEvent] = []
         self._applied_event_ids = _BoundedSeen(_APPLIED_EVENT_ID_CAP)
         self._applied_fingerprints = _BoundedSeen(_APPLIED_EVENT_ID_CAP)
-        self._ephemeral_event_ids = source.ephemeral_event_ids
+        self._ephemeral_event_ids = has_ephemeral_event_ids(source)
         updater.use_replay_key(self._replay_key)
 
     def start(self) -> None:
@@ -215,8 +215,11 @@ class EventWorker:
         return bool(health.connected)
 
     def _close_source(self) -> None:
+        close = getattr(self._source, "close", None)
+        if not callable(close):
+            return
         try:
-            self._source.close()
+            close()
         except EVENT_SOURCE_ERRORS:
             logger.exception("Event source close() failed during worker stop")
 

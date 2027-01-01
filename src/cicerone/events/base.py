@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True)
@@ -40,8 +40,13 @@ class EventSourceError(RuntimeError):
 
 
 class EventSource(Protocol):
-    # True when ids are regenerated on redelivery, so the worker dedupes by fingerprint instead.
-    ephemeral_event_ids: bool = False
+    """Required members. A source may also define:
+
+    - ``close()``: release connections when the worker stops.
+    - ``heartbeat(events)``: extend visibility/leases for in-flight ``events`` during a long apply.
+    - ``ephemeral_event_ids = True``: ids are regenerated on redelivery, so the worker dedupes by
+      fingerprint instead.
+    """
 
     def connect(self) -> None:
         """Establish connections / start accepting work."""
@@ -66,18 +71,12 @@ class EventSource(Protocol):
         """Lag / connectivity for dashboard and metrics."""
         ...
 
-    def close(self) -> None: ...
+
+def has_ephemeral_event_ids(source: EventSource) -> bool:
+    return bool(getattr(source, "ephemeral_event_ids", False))
 
 
-# Optional: callers check with isinstance.
-@runtime_checkable
-class HeartbeatSource(Protocol):
-    def heartbeat(self, events: Sequence[NormalizedEvent]) -> None:
-        """Extend visibility/leases for in-flight ``events`` during a long apply."""
-        ...
-
-
-class QueuedEventSource(EventSource):
+class QueuedEventSource:
     """Pending/in-flight bookkeeping for persistent EventSource consumers."""
 
     def __init__(self) -> None:
