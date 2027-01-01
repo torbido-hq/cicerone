@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, make_url, text
 from support.settings import local_output, sqlite_output
 
 from cicerone.cli import main
@@ -93,6 +93,32 @@ def test_forget_user_on_a_database_keeps_other_users(track_db_output) -> None:
     assert result.exposures == 1
     assert result.history == 1
     assert _remaining_users(track_db_output) == {"u2"}
+
+
+def test_forget_user_on_mysql_lets_other_users_write(mysql_track_output) -> None:
+    _seed(mysql_track_output)
+    url = make_url(mysql_track_output.options["database_url"]).update_query_dict(
+        {"init_command": "SET SESSION innodb_lock_wait_timeout = 1"}
+    )
+    options = {**mysql_track_output.options, "database_url": url.render_as_string(hide_password=False)}
+    other = IOSettings(kind="db", options=options)
+    users: list[str] = []
+
+    def write_while_erasing() -> bool:
+        user = f"new{len(users)}"
+        users.append(user)
+        TrackStore(other).append_accepted_rows(
+            [{"event_id": user, "kind": "impression", "user_id": user, "item_id": "i"}]
+        )
+        ExperimentStore(other).append_exposures(
+            [{"user_id": user, "experiment_id": "exp", "variant": "control"}]
+        )
+        return True
+
+    forget_user(mysql_track_output, "u1", fence=WriteFence(check=write_while_erasing))
+    assert users
+    for table in ("track", "exposures"):
+        assert set(_stored_user_ids(mysql_track_output, table)["user_id"]) == {"u2", *users}
 
 
 @pytest.mark.parametrize(
