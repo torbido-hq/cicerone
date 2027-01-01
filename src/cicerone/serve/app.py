@@ -410,21 +410,21 @@ def main() -> None:
     feature_config = load_optional_feature_config(settings)
     configure_reader_item_filters(settings, reader, feature_config)
     events_runtime = start_events_runtime(settings, feature_config=feature_config, reader=reader)
-    app = create_app(
-        settings,
-        reader,
-        manifest_reader=manifest_reader,
-        feature_config=feature_config,
-        event_source=events_runtime.webhook_source,
-        events_worker=events_runtime.worker,
-    )
-    _start_refresh_loop(
-        reader,
-        settings.serve.refresh_interval_seconds,
-        generated_at_cache=app.state.generated_at_cache,
-        overlay_cache=app.state.assignment_overlay_cache,
-    )
     try:
+        app = create_app(
+            settings,
+            reader,
+            manifest_reader=manifest_reader,
+            feature_config=feature_config,
+            event_source=events_runtime.webhook_source,
+            events_worker=events_runtime.worker,
+        )
+        _start_refresh_loop(
+            reader,
+            settings.serve.refresh_interval_seconds,
+            generated_at_cache=app.state.generated_at_cache,
+            overlay_cache=app.state.assignment_overlay_cache,
+        )
         uvicorn.run(app, host=settings.serve.host, port=settings.serve.port)
     finally:
         events_runtime.stop()

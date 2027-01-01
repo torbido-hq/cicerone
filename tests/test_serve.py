@@ -689,7 +689,8 @@ def test_main_starts_serve_app_in_serve_mode(tmp_path, monkeypatch):
     assert refresh_kwargs[0]["generated_at_cache"] is served_app.state.generated_at_cache
 
 
-def test_main_stops_events_after_a_serve_error(monkeypatch):
+@pytest.mark.parametrize("failing", ["create_app", "_start_refresh_loop", "uvicorn"])
+def test_main_stops_events_after_a_serve_error(monkeypatch, failing):
     import cicerone.serve.app as serve_module
 
     stop = raising(TypeError("stop bug"))
@@ -705,7 +706,8 @@ def test_main_stops_events_after_a_serve_error(monkeypatch):
         lambda *_args, **_kwargs: SimpleNamespace(webhook_source=None, worker=None, stop=stop),
     )
     monkeypatch.setattr(serve_module, "_start_refresh_loop", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(serve_module, "uvicorn", SimpleNamespace(run=raising(original)))
+    fail = raising(original)
+    monkeypatch.setattr(serve_module, failing, SimpleNamespace(run=fail) if failing == "uvicorn" else fail)
     with pytest.raises(TypeError, match="stop bug") as caught:
         main()
     assert caught.value.__context__ is original
