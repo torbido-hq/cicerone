@@ -576,6 +576,7 @@ def _write_job_outputs(
                 result.manifest_written = True
             else:
                 result.success_generated_at = None
+            result.incomplete = False
         except _SINK_WRITE_ERRORS as exc:
             manifest.partial_outputs = result.incomplete
             if manifest.status != "success" and not skip_stale_job_manifest(run.fence, exc=exc):
@@ -591,7 +592,6 @@ def _write_job_outputs(
                         log=logger,
                     )
             raise
-    result.incomplete = False
 
 
 def _write_artifact(run: JobRun, artifact: bytes) -> None:
@@ -615,8 +615,13 @@ def _mark_success(
 ) -> None:
     manifest, weights = run.manifest, scored.weights
     run_models = scored.run_plan.recommend_models
-    # First: it reads the whole frame, and an error here must leave every success field unset.
-    manifest.n_users_with_recommendations = _recommendation_user_count(scored.recommendations)
+    # Compute first: an error here must leave every success field unset.
+    n_users = _recommendation_user_count(scored.recommendations)
+    metrics = automl_result.metrics if automl_result is not None else {}
+    automl_metrics = ",".join(f"{name}={metrics[name]:.4f}" for name in sorted(metrics))
+    track_eval = json.dumps(run.track_eval_payload) if run.track_eval_payload else ""
+    served_eval = json.dumps(run.served_eval_payload) if run.served_eval_payload else ""
+    manifest.n_users_with_recommendations = n_users
     manifest.n_events = len(events)
     manifest.n_target_users = len(target_users)
     manifest.n_items = len(built.dataset.item_id_map.external_ids)
@@ -624,13 +629,9 @@ def _mark_success(
     if weights is not None:
         manifest.model_weights = ",".join(f"{name}={weights.get(name, 1.0)}" for name in run_models)
     manifest.rrf_k = scored.rrf_k if scored.rrf_k is not None else RRF_K
-    if automl_result is not None:
-        metrics = automl_result.metrics
-        manifest.automl_metrics = ",".join(f"{name}={metrics[name]:.4f}" for name in sorted(metrics))
-    if run.track_eval_payload:
-        manifest.track_eval = json.dumps(run.track_eval_payload)
-    if run.served_eval_payload:
-        manifest.served_eval = json.dumps(run.served_eval_payload)
+    manifest.automl_metrics = automl_metrics
+    manifest.track_eval = track_eval
+    manifest.served_eval = served_eval
     manifest.status = "success"
     manifest.generated_at = datetime.now(UTC).isoformat()
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -1584,7 +1585,7 @@ def test_write_job_outputs_marks_success_manifest(tmp_path, monkeypatch):
         feature_config=load_feature_config(settings.feature_config_path),
     )
     assert run.written.manifest_written is True
-    assert run.written.success_generated_at
+    assert run.written.success_generated_at == manifest.generated_at
     assert manifest.status == "success"
     assert written[0] is recs
     assert written[1]["models"] == "popular"
@@ -2400,6 +2401,25 @@ def test_job_leaves_success_fields_unset_when_error_follows_recommendation_write
     assert manifest["n_users_with_recommendations"] is None
     assert manifest["n_items"] is None
     assert manifest["models"] == ""
+
+
+def test_job_outputs_are_not_partial_when_only_the_lock_release_fails(tmp_path, monkeypatch):
+    output_dir = _write_one_event_job(tmp_path, monkeypatch)
+    from cicerone.io.dataset_store import DatasetOutputSink
+
+    original = DatasetOutputSink.recommendations_write
+
+    @contextmanager
+    def release_fails(self):
+        with original(self):
+            yield
+        raise OSError("release failed")
+
+    monkeypatch.setattr(DatasetOutputSink, "recommendations_write", release_fails)
+    with pytest.raises(OSError, match="release failed"):
+        job.run()
+    manifest = json.loads((output_dir / "manifest.json").read_text())
+    assert (manifest["status"], manifest["partial_outputs"]) == ("failed", False)
 
 
 def test_job_does_not_rewrite_failure_manifest_after_sink_error(tmp_path, monkeypatch):
