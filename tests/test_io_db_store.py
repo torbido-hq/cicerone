@@ -243,6 +243,27 @@ def test_database_output_writes_and_replaces_items_snapshot():
     assert list(stored["item_id"]) == ["i2"]
 
 
+def test_items_snapshot_adds_columns_the_catalog_gained(track_db_output):
+    sink = DatabaseOutputSink(track_db_output.options)
+    table = track_db_output.options["recommendation_items_table"]
+    sink.write_items_snapshot(pd.DataFrame([{"item_id": "i1", "category": "beer"}]))
+    sink.write_items_snapshot(
+        pd.DataFrame(
+            [
+                {"item_id": "i2", "category": "wine", "comment": "new", "price": 2.5, "published": True},
+                {"item_id": "i3", "category": "beer", "comment": None, "price": 1.0, "published": False},
+            ]
+        )
+    )
+    engine = create_engine(track_db_output.options["database_url"])
+    stored = pd.read_sql(f"SELECT * FROM {table} ORDER BY item_id", engine)
+    engine.dispose()
+    assert list(stored["item_id"]) == ["i2", "i3"]
+    assert stored["comment"].tolist() == ["new", None]
+    assert stored["price"].tolist() == [2.5, 1.0]
+    assert stored["published"].astype(bool).tolist() == [True, False]
+
+
 def test_database_output_writes_and_replaces_item_scores():
     sink = DatabaseOutputSink({"database_url": TEST_DATABASE_URL})
     sink.write_item_scores(

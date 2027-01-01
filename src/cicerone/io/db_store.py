@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
+from pandas.io.sql import SQLDatabase, SQLTable
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -183,6 +184,13 @@ def add_missing_columns(engine: Any, table: str, columns: Mapping[str, TypeEngin
             # A concurrent writer may have added the same column first.
             if column not in {column_info["name"] for column_info in inspect(engine).get_columns(table)}:
                 raise
+
+
+def _to_sql_types(engine: Engine, table: str, df: pd.DataFrame) -> dict[str, TypeEngine[Any]]:
+    """The column types ``to_sql`` would create ``table`` with."""
+    with SQLDatabase(engine) as database:
+        created = SQLTable(table, database, frame=df, index=False).table
+    return {column.name: column.type for column in created.columns}
 
 
 # Typed by name, so a manifest holding None for one still creates a numeric column.
@@ -814,9 +822,11 @@ class DatabaseOutputSink:
     def write_items_snapshot(self, df: pd.DataFrame) -> None:
         table = table_option(self._options, "recommendation_items_table", DEFAULT_RECOMMENDATION_ITEMS_TABLE)
         logger.info("Writing %d item snapshot rows to database table %r", len(df), table)
-        with self.recommendations_write(), self._engine.begin() as conn:
+        with self.recommendations_write():
             self._fence.ensure()
-            self._replace_frame(conn, table, df)
+            add_missing_columns(self._engine, table, _to_sql_types(self._engine, table, df))
+            with self._engine.begin() as conn:
+                self._replace_frame(conn, table, df)
 
     def write_item_scores(self, df: pd.DataFrame) -> None:
         table = table_option(self._options, "item_scores_table", DEFAULT_ITEM_SCORES_TABLE)
