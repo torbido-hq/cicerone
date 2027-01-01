@@ -25,7 +25,6 @@ from cicerone.events.worker import EventWorker
 from cicerone.experiment.assignment import assign_user, experiment_variant_names
 from cicerone.experiment.recipes import resolve_variant_policy_configs
 from cicerone.experiment.store import ExperimentStore
-from cicerone.failure_cleanup import cleanup_after_failure
 from cicerone.feature_config import FeatureConfig
 from cicerone.io.base import RecommendationReader
 from cicerone.io.factory import build_input_source, build_output_sink
@@ -42,13 +41,11 @@ from cicerone.refreshed_value import RefreshedValue
 
 logger = logging.getLogger(__name__)
 
-_PUBLISHER_CLOSE_FAILED = "Recommendation publisher close failed"
-
 
 @dataclass
 class EventsRuntime:
     webhook_source: WebhookEventSource | None
-    worker: EventWorker | None
+    worker: EventWorker | None = None
     apply_lock: LockBackend | None = None
     publisher: RecommendationPublisher | None = None
 
@@ -56,11 +53,8 @@ class EventsRuntime:
         publisher, self.publisher = self.publisher, None
         try:
             stopped = self.worker is None or self.worker.stop()
-        except BaseException:
-            if publisher is not None:
-                cleanup_after_failure(publisher.close, _PUBLISHER_CLOSE_FAILED, logger)
-            raise
-        _close_publisher(publisher)
+        finally:
+            _close_publisher(publisher)
         if not stopped:
             logger.warning("Event worker did not stop in time")
         return stopped
@@ -107,7 +101,7 @@ def _close_publisher(publisher: RecommendationPublisher | None) -> None:
     try:
         publisher.close()
     except PUBLISH_ERRORS:
-        logger.exception(_PUBLISHER_CLOSE_FAILED)
+        logger.exception("Recommendation publisher close failed")
 
 
 def start_events_runtime(
@@ -157,8 +151,7 @@ def start_events_runtime(
         ),
     )
     publisher = build_publisher(settings)
-    worker: EventWorker | None = None
-    ready = False
+    runtime = EventsRuntime(webhook_source=webhook_source, apply_lock=apply_lock, publisher=publisher)
     try:
         online = None
         if settings.events.online.enabled and settings.experiment.enabled:
@@ -217,7 +210,7 @@ def start_events_runtime(
             batch_window_seconds=settings.events.incremental.batch_window_seconds,
             fingerprint_dedupe=has_ephemeral_event_ids(source),
         )
-        worker = EventWorker(
+        runtime.worker = EventWorker(
             source,
             buffer,
             updater,
@@ -225,7 +218,7 @@ def start_events_runtime(
             apply_lock=apply_lock,
             poll_without_lock=poll_without_apply_lock(settings.events.kind, settings.events.options),
         )
-        worker.start()
+        runtime.worker.start()
         logger.info(
             "Event worker started (kind=%s, batch_size=%d, window=%ss, poll=%ss, ha=%s)",
             settings.events.kind,
@@ -242,14 +235,7 @@ def start_events_runtime(
                 settings.events.kind,
                 settings.output.kind,
             )
-        runtime = EventsRuntime(
-            webhook_source=webhook_source, worker=worker, apply_lock=apply_lock, publisher=publisher
-        )
-        ready = True
-        return runtime
-    finally:
-        if not ready:
-            if worker is not None:
-                cleanup_after_failure(worker.stop, "Event worker stop after startup failure", logger)
-            if publisher is not None:
-                cleanup_after_failure(publisher.close, _PUBLISHER_CLOSE_FAILED, logger)
+    except BaseException:
+        runtime.stop()
+        raise
+    return runtime
