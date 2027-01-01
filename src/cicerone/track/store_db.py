@@ -303,6 +303,9 @@ def delete_rows_for_user(
     if is_mysql_family(conn):
         # As bytes: the default collation would also match ids that differ only in case.
         match = f"CAST(TRIM(CAST({user_column} AS CHAR)) AS BINARY) = :user_id"
+    elif conn.dialect.name == "postgresql":
+        # The column's own collation can be case-insensitive.
+        match = f'TRIM(CAST({user_column} AS VARCHAR)) COLLATE "C" = :user_id'
     delete_sql = text(f"DELETE FROM {quote_identifier(conn, table)} WHERE {match}")
     try:
         with conn.begin_nested():

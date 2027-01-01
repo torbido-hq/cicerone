@@ -140,6 +140,26 @@ def test_delete_rows_matches_only_that_id(track_db_output, stored, erased, kept)
     assert sorted(_stored_user_ids(track_db_output)["user_id"]) == sorted(kept)
 
 
+def test_delete_rows_ignores_a_case_insensitive_column_collation(non_mysql_track_output) -> None:
+    engine = create_engine(non_mysql_track_output.options["database_url"])
+    table = non_mysql_track_output.options["recommendations_table"]
+    collation = "NOCASE" if engine.dialect.name == "sqlite" else f"nocase_{table}"
+    with engine.connect() as conn:
+        if engine.dialect.name == "postgresql":
+            conn.execute(
+                text(
+                    f"CREATE COLLATION {collation}"
+                    " (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"
+                )
+            )
+        conn.execute(text(f"CREATE TABLE {table} (user_id TEXT COLLATE {collation})"))
+        conn.execute(text(f"INSERT INTO {table} VALUES ('u1'), ('U1')"))
+        assert delete_rows_for_user(conn, table, "u1", fence=lambda: None) == 1
+        assert conn.execute(text(f"SELECT user_id FROM {table}")).scalars().all() == ["U1"]
+        conn.rollback()
+    engine.dispose()
+
+
 def test_delete_rows_matches_accents_in_a_latin1_column(mysql_track_output) -> None:
     engine = create_engine(mysql_track_output.options["database_url"])
     table = mysql_track_output.options["recommendations_table"]
