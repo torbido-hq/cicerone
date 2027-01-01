@@ -2,7 +2,7 @@
 title: A nightly table next to your orders
 description: Nightly product recs as a Postgres table. Rails walkthrough; no Python in the request.
 date: 2026-08-20
-lastUpdated: 2026-08-28
+lastUpdated: 2027-01-01
 excerpt: Cron reads order_items, writes a ranked table, Rails JOINs it. Honest when the data is too thin to personalize.
 authors:
   - nicholas
@@ -297,7 +297,7 @@ Build the image from a checkout. There is no published image tag, so the [Docker
 ```sh
 git clone --depth 1 https://github.com/torbido-hq/cicerone.git
 cd cicerone
-docker build -t cicerone -f docker/Dockerfile .
+docker build -t cicerone -f docker/Dockerfile --target runtime .
 ```
 
 Then, from the Rails app, with the two TOML files in `./cicerone/` and your own Compose network name substituted:
@@ -491,7 +491,7 @@ const ids = rows.map((row) => Number(row.item_id));
 
 ## Keep it running
 
-Paste a service into **your** Compose file, on the same network as Postgres. The `start` subcommand runs one job immediately and then follows the cron expression, in UTC:
+Paste a service into **your** Compose file, on the same network as Postgres. The `start` subcommand runs one job immediately and then follows the cron expression, in UTC. If that first job fails, `start` exits, and `restart: unless-stopped` runs it again straight away instead of waiting for the cron time:
 
 ```yaml
 cicerone:
