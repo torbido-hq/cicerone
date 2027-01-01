@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
-from support.fakes import FakeReader
+from support.fakes import FakeReader, raising
+from support.prometheus_metrics import registry_metric_value
 from support.serve import items_df, recs_df, serve_feature_config, serve_settings
 
 from cicerone.events.consumed import ConsumedOverlay
 from cicerone.io.db_store import DatabaseInputSource
-from cicerone.serve import create_app
+from cicerone.serve import consumed, create_app
 from cicerone.serve.consumed import consumed_item_ids, consumed_item_ids_for_users, drop_consumed, merge_fill
 
 
@@ -254,10 +256,12 @@ def test_consumed_item_ids_for_users_isolates_single_user_errors():
     history = _Partial(pd.DataFrame([{"user_id": "u1", "item_id": "i1"}, {"user_id": "u2", "item_id": "i3"}]))
     overlay = ConsumedOverlay()
     overlay.add_many([("u2", "i9")])
+    before = registry_metric_value("cicerone_consumed_history_failures_total")
     assert consumed_item_ids_for_users(["u1", "u2"], history=history, overlay=overlay, lookback=10) == {
         "u1": {"i1"},
         "u2": {"i9"},
     }
+    assert registry_metric_value("cicerone_consumed_history_failures_total") - before == 1
 
 
 def test_consumed_item_ids_for_users_missing_bulk_does_not_retry_per_user():
@@ -459,6 +463,26 @@ def test_consumed_overlay_evicts_old_items_and_users():
     assert overlay.item_ids("u3") == {"b"}
 
 
+def test_history_failures_are_all_counted_and_logged_once_a_minute(monkeypatch, caplog):
+    now = {"t": 100.0}
+    monkeypatch.setattr(consumed, "_next_failure_log", 0.0)
+    monkeypatch.setattr(consumed, "time", SimpleNamespace(monotonic=lambda: now["t"]))
+    history = SimpleNamespace(get_events_for_user=raising(OSError("unavailable")))
+    before = registry_metric_value("cicerone_consumed_history_failures_total")
+    for now["t"] in (100.0, 159.0, 160.0):
+        consumed_item_ids("u1", history=history, overlay=None, lookback=10)  # type: ignore[arg-type]
+    assert registry_metric_value("cicerone_consumed_history_failures_total") - before == 3
+    assert [r.levelname for r in caplog.records if "consumed items may be shown" in r.message] == [
+        "ERROR"
+    ] * 2
+
+
+def test_a_missing_events_table_is_an_empty_history():
+    source = DatabaseInputSource({"database_url": "sqlite+pysqlite:///:memory:"})
+    assert source.get_events_for_user("u1", limit=5).empty
+    assert source.get_events_for_users(["u1"], limit=5)["u1"].empty
+
+
 def test_consumed_item_ids_missing_history_is_quiet():
     class _Missing:
         def get_events_for_user(self, user_id: str, limit: int) -> pd.DataFrame:
@@ -471,7 +495,9 @@ def test_consumed_item_ids_missing_history_is_quiet():
 
     overlay = ConsumedOverlay()
     overlay.add_many([("u1", "i2")])
+    before = registry_metric_value("cicerone_consumed_history_failures_total")
     assert consumed_item_ids("u1", history=_Missing(), overlay=overlay, lookback=10) == {"i2"}
+    assert registry_metric_value("cicerone_consumed_history_failures_total") == before
 
 
 def test_consumed_overlay_replace_pairs_is_atomic():
