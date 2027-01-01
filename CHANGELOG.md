@@ -36,7 +36,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a separate dump.
 - Named surfaces on the serve API: `GET /popular`, `GET /latest`,
   `GET /similar/{item_id}`, and `POST /session/recommendations`. The job
-  writes popular / latest / item-neighbor snapshots next to recommendations.
+  writes popular / latest / item-neighbor snapshots next to recommendations,
+  on SQLite, Postgres and MySQL when `[output]` is a database.
 - Track rows take an optional `surface` (`recommendations` when omitted,
   `popular`, `latest`, `similar`, `session`). The named-surface routes return
   it, and log impressions under `[serve].log_impressions` when the request has

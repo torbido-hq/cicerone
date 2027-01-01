@@ -60,10 +60,13 @@ write tables, each renamed by the `[output.options]` key in brackets:
 [incremental events](incremental-events.md)), `recommendation_exposures`
 (`exposures_table`), `experiment_state` (`experiment_state_table`),
 `recommendation_track` (`track_table`), `recommendation_eval`
-(`eval_table`) and `recommendation_history` (`history_table`).
+(`eval_table`), `recommendation_history` (`history_table`),
+`recommendation_popular` (`popular_table`), `recommendation_latest`
+(`latest_table`) and `item_neighbors` (`neighbors_table`).
 
-The db events source supports Postgres and SQLite, not MySQL. The track, eval,
-history, experiment-state and exposures tables also support MySQL: install
+The db events source supports Postgres and SQLite, not MySQL. The popular,
+latest, neighbors, track, eval, history, experiment-state and exposures tables
+also support MySQL: install
 `pip install 'cicerone-recommender[mysql]'` (or `requirements-mysql.txt`) and
 use `database_url = "mysql+pymysql://user:password@host:3306/db?ssl_ca=/path/to/ca.pem"`.
 `ssl_ca` turns on TLS and verifies the server's certificate and host name;
@@ -77,7 +80,8 @@ value is truncated silently, so a truncated report replaces the good one and
 then reads as missing. On a strict server an eval report over 16 MiB (or over
 `max_allowed_packet`, if that is lower) or a history value over 65,535 UTF-8
 bytes fails that write: the job logs it, carries on and keeps the rows already
-stored. Config load refuses an `experiment.id` over 255 characters on MySQL.
+stored. Config load refuses an `experiment.id` over 255 characters on MySQL,
+and the job stores no neighbors for an item id that long, with a warning.
 The eval, history and exposures tables have no primary key, so
 `sql_require_primary_key` and Group Replication refuse them; the job logs the
 error on every run, and serve on every exposure. On every

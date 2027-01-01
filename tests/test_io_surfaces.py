@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from cicerone.blending import LATEST_SOURCE, POPULAR_SOURCE
 from cicerone.io.dataset_store import DatasetOutputSink
+from cicerone.io.db_store import DatabaseOutputSink
 from cicerone.io.surfaces import (
     SURFACE_FILES,
     latest_from_items,
@@ -14,6 +16,7 @@ from cicerone.io.surfaces import (
     surfaces_stamp_payload,
 )
 from cicerone.io.surfaces_reader import DatasetSurfacesReader, DbSurfacesReader, similar_as_surface
+from cicerone.locks import LockLostError, WriteFence
 
 
 def test_popular_from_events_breaks_user_ties_by_event_count():
@@ -279,3 +282,136 @@ def test_db_surfaces_reader_reraises_connectivity_errors(monkeypatch):
         reader.get_popular(5)
     with pytest.raises(OperationalError):
         reader.get_similar("i1", 5)
+
+
+def _write_surfaces(sink, popular, latest, neighbors):
+    sink.write_surfaces(
+        popular=pd.DataFrame(popular, columns=["item_id", "rank"]).assign(score=1, source=POPULAR_SOURCE),
+        latest=pd.DataFrame(latest, columns=["item_id", "rank"]).assign(score=1.0, source=LATEST_SOURCE),
+        neighbors=pd.DataFrame(neighbors, columns=["item_id", "neighbor_id", "rank"]).assign(score=0.5),
+    )
+
+
+def _stored_surfaces(options):
+    reader = DbSurfacesReader(options)
+    return (
+        list(reader.get_popular(5)["item_id"]),
+        list(reader.get_latest(5)["item_id"]),
+        list(reader.get_similar("i1", 5)["neighbor_id"]),
+    )
+
+
+def test_db_surfaces_rewrite_and_read_on_every_backend(track_db_output):
+    options = track_db_output.options
+    sink = DatabaseOutputSink(options)
+    _write_surfaces(sink, [("i1", 1)], [("i2", 1)], [("i1", "i2", 1)])
+    _write_surfaces(
+        sink,
+        [("i8", 2), ("i9", 1)],
+        [("i7", 2), ("i8", 1)],
+        [("i9", "i7", 2), ("i9", "i8", 1), ("I9", "i1", 1)],
+    )
+    engine = create_engine(options["database_url"])
+    keys = [
+        inspect(engine).get_pk_constraint(options[table])["constrained_columns"]
+        for table in ("popular_table", "latest_table", "neighbors_table")
+    ]
+    engine.dispose()
+    assert keys == [["rank"], ["rank"], ["item_id", "rank"]]
+
+    reader = DbSurfacesReader(options)
+    assert list(reader.get_popular(1)["item_id"]) == ["i9"]
+    assert list(reader.get_popular(5)["item_id"]) == ["i9", "i8"]
+    assert list(reader.get_latest(1)["item_id"]) == ["i8"]
+    assert list(reader.get_similar("i9", 1)["neighbor_id"]) == ["i8"]
+    assert list(reader.get_similar("I9", 5)["neighbor_id"]) == ["i1"]
+    assert reader.get_similar("missing", 5).empty
+    many = reader.get_similar_many(["i9", "missing"], 5)
+    assert list(many["i9"]["neighbor_id"]) == ["i8", "i7"]
+    assert many["missing"].empty
+
+    _write_surfaces(sink, [], [], [])
+    assert _stored_surfaces(options) == ([], [], [])
+
+
+def test_db_surfaces_lost_lock_keeps_the_previous_rows(track_db_output):
+    held = {"ok": True}
+    options = track_db_output.options
+    sink = DatabaseOutputSink(options, fence=WriteFence(check=lambda: held["ok"]))
+    _write_surfaces(sink, [("i1", 1)], [("i2", 1)], [("i1", "i2", 1)])
+
+    def _lose_lock(_conn, _cursor, statement, *_args):
+        if statement.startswith("INSERT") and options["neighbors_table"] in statement:
+            held["ok"] = False
+
+    event.listen(sink._engine, "after_cursor_execute", _lose_lock)
+    try:
+        with pytest.raises(LockLostError):
+            _write_surfaces(sink, [("i8", 1)], [("i9", 1)], [("i1", "i9", 1)])
+    finally:
+        event.remove(sink._engine, "after_cursor_execute", _lose_lock)
+    assert _stored_surfaces(options) == (["i1"], ["i2"], ["i2"])
+
+
+def test_db_surfaces_failed_rewrite_keeps_the_previous_rows(track_db_output):
+    options = track_db_output.options
+    sink = DatabaseOutputSink(options)
+    _write_surfaces(sink, [("i1", 1)], [("i2", 1)], [("i1", "i2", 1)])
+    # The rewrite has to create this table again, which on MySQL commits any rows already written.
+    with sink._engine.begin() as conn:
+        conn.execute(text(f"DROP TABLE {options['neighbors_table']}"))
+    with pytest.raises(IntegrityError):
+        _write_surfaces(sink, [("i8", 1)], [("i9", 1)], [("i1", "i8", 1), ("i1", "i9", 1)])
+    assert _stored_surfaces(options) == (["i1"], ["i2"], [])
+
+
+def test_db_surfaces_default_table_names(tmp_path):
+    sink = DatabaseOutputSink({"database_url": f"sqlite:///{tmp_path / 'surfaces.db'}"})
+    _write_surfaces(sink, [("i1", 1)], [("i2", 1)], [("i1", "i2", 1)])
+    tables = set(inspect(sink._engine).get_table_names())
+    assert tables == {"recommendation_popular", "recommendation_latest", "item_neighbors"}
+
+
+def test_db_surfaces_write_after_the_neighbors_table_is_renamed(track_db_output):
+    options = track_db_output.options
+    table = options["neighbors_table"]
+    sink = DatabaseOutputSink(options)
+    _write_surfaces(sink, [("i1", 1)], [("i2", 1)], [("i1", "i2", 1)])
+    engine = create_engine(options["database_url"])
+    with engine.begin() as conn:
+        conn.execute(text(f"ALTER TABLE {table} RENAME TO {table}_old"))
+    try:
+        _write_surfaces(sink, [("i1", 1)], [("i2", 1)], [("i1", "i3", 1)])
+        assert _stored_surfaces(options) == (["i1"], ["i2"], ["i3"])
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text(f"DROP TABLE {table}_old"))
+        engine.dispose()
+
+
+def test_db_surfaces_leave_out_item_ids_too_long_for_mysql(track_db_output, caplog):
+    options = track_db_output.options
+    longest, too_long = "x" * 255, "y" * 256
+    _write_surfaces(
+        DatabaseOutputSink(options),
+        [(too_long, 1)],
+        [(too_long, 1)],
+        [(longest, "i1", 1), (too_long, "i1", 1), ("i1", too_long, 1)],
+    )
+    on_mysql = options["database_url"].startswith("mysql")
+    assert _stored_surfaces(options) == ([too_long], [too_long], [too_long])
+    reader = DbSurfacesReader(options)
+    assert list(reader.get_similar(longest, 5)["neighbor_id"]) == ["i1"]
+    assert reader.get_similar(too_long, 5).empty is on_mysql
+    assert ("Storing no neighbors for 1 item(s)" in caplog.text) is on_mysql
+
+
+def test_db_surfaces_reader_errors_hide_ids(tmp_path):
+    url = f"sqlite:///{tmp_path / 'surfaces.db'}"
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE item_neighbors (other TEXT)"))
+    engine.dispose()
+    with pytest.raises(OperationalError) as error:
+        DbSurfacesReader({"database_url": url}).get_similar("secret-item", 5)
+    assert "secret-item" not in str(error.value)
