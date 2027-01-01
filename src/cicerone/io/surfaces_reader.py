@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import bindparam, create_engine, text
+from sqlalchemy import bindparam, text
 
 from cicerone.blending import LATEST_SOURCE, POPULAR_SOURCE
 from cicerone.errors import OPTIONAL_IO_ERRORS, OPTIONAL_STORE_READ_ERRORS
@@ -22,6 +22,7 @@ from cicerone.io.db_store import (
     DEFAULT_POPULAR_TABLE,
     MISSING_TABLE_ERRORS,
 )
+from cicerone.io.engines import create_db_engine, quote_identifier
 from cicerone.io.options import (
     require_option,
     sql_identifier,
@@ -181,10 +182,12 @@ class DbSurfacesReader(SurfacesReader):
         self._neighbors_table = sql_identifier(
             options.get("neighbors_table", DEFAULT_NEIGHBORS_TABLE), option="neighbors_table"
         )
-        self._engine = create_engine(require_option(options, "database_url", "db"), pool_pre_ping=True)
+        self._engine = create_db_engine(require_option(options, "database_url", "db"), options=options)
 
     def _read_ranked(self, table: str, k: int) -> pd.DataFrame:
-        sql = text(f'SELECT * FROM "{table}" ORDER BY "{RANK_COLUMN}" ASC LIMIT :k')
+        quoted = quote_identifier(self._engine, table)
+        rank = quote_identifier(self._engine, RANK_COLUMN)
+        sql = text(f"SELECT * FROM {quoted} ORDER BY {rank} ASC LIMIT :k")
         try:
             return pd.read_sql(sql, self._engine, params={"k": k})
         except MISSING_TABLE_ERRORS as exc:
@@ -206,10 +209,12 @@ class DbSurfacesReader(SurfacesReader):
         empty = {item_id: empty_neighbors_frame() for item_id in ids}
         if not ids:
             return empty
-        sql = text(
-            f'SELECT * FROM "{self._neighbors_table}" WHERE "{ITEM_COLUMN}" IN :ids '
-            f'ORDER BY "{RANK_COLUMN}" ASC'
-        ).bindparams(bindparam("ids", expanding=True))
+        table = quote_identifier(self._engine, self._neighbors_table)
+        item = quote_identifier(self._engine, ITEM_COLUMN)
+        rank = quote_identifier(self._engine, RANK_COLUMN)
+        sql = text(f"SELECT * FROM {table} WHERE {item} IN :ids ORDER BY {rank} ASC").bindparams(
+            bindparam("ids", expanding=True)
+        )
         try:
             frame = pd.read_sql(sql, self._engine, params={"ids": ids})
         except MISSING_TABLE_ERRORS as exc:

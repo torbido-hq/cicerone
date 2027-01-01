@@ -27,8 +27,8 @@ TO_SQL_TYPES = {
 }
 
 
-def _to_sql_columns(dtypes: dict[str, str]) -> dict[str, list[Any]]:
-    return {column: [TO_SQL_TYPES[dtype], True] for column, dtype in dtypes.items()}
+def _to_sql_columns(dtypes: dict[str, str], primary_key: tuple[str, ...] = ()) -> dict[str, list[Any]]:
+    return {column: [TO_SQL_TYPES[dtype], column not in primary_key] for column, dtype in dtypes.items()}
 
 
 def _to_sql_value_type(value: Any) -> str:
@@ -93,13 +93,13 @@ def test_db_job_tables(tmp_path, db_engine, monkeypatch):
     files = expected["files"]
     manifest = {**expected["manifest"], "generated_at": "<iso timestamp>"}
     assert schema == {
-        "item_neighbors": _to_sql_columns(files["item_neighbors.parquet"]),
+        "item_neighbors": _to_sql_columns(files["item_neighbors.parquet"], ("item_id", "rank")),
         "item_scores": _to_sql_columns(files["item_scores.parquet"]),
         "model_artifacts": {"payload": ["LargeBinary", False], "written_at": ["DateTime", False]},
         "recommendation_eval": {"payload": ["Text", False], "written_at": ["Text", False]},
         "recommendation_history": _to_sql_columns(files["recommendation_history/<generated_at>.parquet"]),
         "recommendation_items": _to_sql_columns(files["items_snapshot.parquet"]),
-        "recommendation_popular": _to_sql_columns(files["popular.parquet"]),
+        "recommendation_popular": _to_sql_columns(files["popular.parquet"], ("rank",)),
         # rrf_k is typed by name (a float setting), not inferred from the integer default.
         "recommendation_runs": {
             **{name: [_to_sql_value_type(value), True] for name, value in manifest.items()},
