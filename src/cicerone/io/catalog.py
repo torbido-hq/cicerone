@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
 from typing import Any, Protocol
 
+import numpy as np
 import pandas as pd
 
 from cicerone.events.normalize import normalize_event
@@ -110,9 +110,8 @@ def item_row_or_none(frame: pd.DataFrame, item_id: str) -> dict[str, Any] | None
 def jsonable_row(row: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in row.items():
-        if hasattr(value, "item") and not isinstance(value, (bytes, bytearray, str)):
-            with suppress(ValueError, AttributeError):
-                value = value.item()
+        if isinstance(value, (np.generic, np.ndarray)):
+            value = value.tolist()
         if is_missing(value):
             value = None
         elif hasattr(value, "isoformat") and not isinstance(value, str):

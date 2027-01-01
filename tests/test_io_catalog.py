@@ -79,6 +79,14 @@ def test_item_row_or_none_found_and_missing_column():
     assert filter_item_row(pd.DataFrame([{"name": "x"}]), "i1").empty
 
 
+@pytest.mark.parametrize("styles", [["ipa", "stout"], ["ipa"], []])
+def test_a_parquet_list_field_reads_back_as_a_list(tmp_path, styles):
+    path = tmp_path / "users.parquet"
+    pd.DataFrame([{"user_id": "u1", "favorite_styles": styles}]).to_parquet(path, index=False)
+    row = user_row_or_none(pd.read_parquet(path), "u1")
+    assert row == {"user_id": "u1", "favorite_styles": styles}
+
+
 def test_jsonable_row_isoformat():
     payload = jsonable_row({"occurred_at": datetime(2026, 9, 11, 12, 0, tzinfo=UTC)})
     assert payload["occurred_at"].startswith("2026-09-11T12:00:00")

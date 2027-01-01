@@ -83,6 +83,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `GET /users/{user_id}` and `GET /items/{item_id}` on a dataset input return a
+  list field as a list. Two or more values, or none, failed with a 500, and one
+  value came back without its list.
 - `POST /recommendations/batch` stamps every user, the batch `generated_at`, impressions, and exposures from one request-scoped manifest time.
 - `POST /recommendations/batch` loads stored rows for the requested users in one reader call per assigned variant.
 - Dashboard lookup keeps the startup availability filters and one items snapshot per request.
