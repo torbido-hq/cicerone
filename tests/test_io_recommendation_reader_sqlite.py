@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
+import threading
 
 import pandas as pd
 import pytest
@@ -691,6 +693,21 @@ def test_sqlite_incremental_write_keeps_old_rows_when_the_insert_fails(tmp_path,
             sink.replace_recommendations_for_users(rows.assign(item_id="new"), user_ids=["u1"])
     with sink._engine.connect() as conn:
         assert list(conn.execute(text("SELECT item_id FROM recommendations")).scalars()) == ["old"]
+
+
+def test_sqlite_item_scores_wait_for_another_writer(tmp_path):
+    sink = DatabaseOutputSink({"database_url": _sqlite_url(tmp_path)})
+    scores = pd.DataFrame([{"item_id": "i1", "popular_score": 2.0, "latest_score": 1.0, "n_users": 3}])
+    sink.write_item_scores(scores)
+    other = sqlite3.connect(tmp_path / "cicerone.db", isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    release = threading.Timer(0.3, lambda: other.execute("COMMIT"))
+    release.start()
+    sink.write_item_scores(scores.assign(item_id="i2"))
+    release.join()
+    other.close()
+    with sink._engine.connect() as conn:
+        assert list(conn.execute(text("SELECT item_id FROM item_scores")).scalars()) == ["i2"]
 
 
 def test_sqlite_item_scores_keep_a_legacy_table_when_the_insert_fails(tmp_path, monkeypatch):

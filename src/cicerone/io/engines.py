@@ -107,7 +107,8 @@ def savepoint_safe_begin(conn: Connection) -> Iterator[None]:
     dbapi.isolation_level = None
     try:
         with conn.begin():
-            conn.exec_driver_sql("BEGIN")
+            # IMMEDIATE: a later upgrade from read to write fails at once when another connection is writing.
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
             yield
     finally:
         dbapi.isolation_level = previous
