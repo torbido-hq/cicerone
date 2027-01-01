@@ -29,7 +29,7 @@ from cicerone.events.updater_ranking import UpdaterRanking
 from cicerone.failure_cleanup import cleanup_after_failure
 from cicerone.feature_config import FeatureConfig
 from cicerone.io.applied_events import replay_key
-from cicerone.io.base import AppliedEventLog, OutputSink, ensure_sink_writer_held, recommendations_write_guard
+from cicerone.io.base import OutputSink
 from cicerone.io.recommendation_reader_common import group_by_user
 from cicerone.io.recommendation_schema import SOURCE_COLUMN, USER_COLUMN, recommendation_output_columns
 from cicerone.locks import LockLostError, WriteFence, WriterLockBusyError
@@ -142,8 +142,6 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
 
     def applied_before(self, events: Sequence[NormalizedEvent]) -> list[NormalizedEvent]:
         """Events already recorded by an earlier write, e.g. redelivered after a restart."""
-        if not events or not isinstance(self._sink, AppliedEventLog):
-            return []
         keyed = [(event, key) for event in events if (key := self._replay_key(event)) is not None]
         if not keyed:
             return []
@@ -172,7 +170,7 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
             logger.info("Skipping online persist: full retrain in progress")
             self.abort_online()
             return
-        with recommendations_write_guard(self._sink):
+        with self._sink.recommendations_write():
             if self._write_busy_check is not None and self._write_busy_check():
                 logger.info("Skipping online persist: full retrain in progress")
                 self.abort_online()
@@ -237,13 +235,10 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
                 return 0
             self._fence.ensure()
             user_ids = sorted(set(replace_ids))
-            if isinstance(self._sink, AppliedEventLog):
-                keys = [key for event in events if (key := self._replay_key(event)) is not None]
-                n_users = self._sink.replace_recommendations_for_users(
-                    merged, user_ids=user_ids, applied_keys=keys
-                )
-            else:
-                n_users = self._sink.replace_recommendations_for_users(merged, user_ids=user_ids)
+            keys = [key for event in events if (key := self._replay_key(event)) is not None]
+            n_users = self._sink.replace_recommendations_for_users(
+                merged, user_ids=user_ids, applied_keys=keys
+            )
             self._last_apply_written = True
             now = datetime.now(UTC)
             manifest: dict[str, Any] = {
@@ -271,7 +266,7 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
             if self._on_success is None or self._on_success() is not False:
                 done.add("refresh")
             self._fence.ensure()
-            ensure_sink_writer_held(self._sink)
+            self._sink.ensure_writer_held()
             self._sink.write_manifest(manifest)
             done.add("manifest")
             if persist_online:
@@ -287,7 +282,7 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
         try:
             # The publish stays under the write guard so a full write cannot land between its check and send;
             # the lease renews while held and publishers bound their own timeouts.
-            with recommendations_write_guard(self._sink):
+            with self._sink.recommendations_write():
                 applied = _persist()
                 if pending_publish is not None and self._publish_sidecar(*pending_publish):
                     done.add("publish")
@@ -329,16 +324,16 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
             if repair.refresh:
                 repair.refresh = self._on_success is not None and self._on_success() is False
             if repair.manifest is not None:
-                with recommendations_write_guard(self._sink):
+                with self._sink.recommendations_write():
                     self._fence.ensure()
-                    ensure_sink_writer_held(self._sink)
+                    self._sink.ensure_writer_held()
                     generated_at = str(repair.manifest["generated_at"])
                     self._sink.write_manifest(repair.manifest, skip_if_newer_than=generated_at)
                 repair.manifest = None
             if repair.publish_user_ids:
                 user_ids = set(repair.publish_user_ids)
                 # Publish what storage holds now, under the guard so no full write lands before the send.
-                with recommendations_write_guard(self._sink):
+                with self._sink.recommendations_write():
                     generation = latest_manifest_generated_at(self._output_settings)
                     self._evict_users(user_ids)
                     current = self._load_users(user_ids)

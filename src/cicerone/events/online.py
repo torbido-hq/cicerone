@@ -20,7 +20,7 @@ from cicerone.dataset import BuiltDataset, build_interactions
 from cicerone.events.base import NormalizedEvent
 from cicerone.events.normalize import events_to_dataframe
 from cicerone.events.online_result import OnlineRefreshResult, empty_online_rows
-from cicerone.io.base import ArtifactFingerprintSink, ConditionalArtifactSink, OutputSink
+from cicerone.io.base import OutputSink
 from cicerone.io.recommendation_schema import ITEM_COLUMN, USER_COLUMN, recommendation_output_columns
 from cicerone.locks import WriteFence
 from cicerone.model import recommend_with_models
@@ -185,7 +185,7 @@ class OnlineTrainer:
         self._working = pending.working
         self._extra_raw = pending.extra_raw
         self._payload_digest = digest
-        self._artifact_token = self._fingerprint()
+        self._artifact_token = self._sink.model_artifact_fingerprint()
         self._pending_fit_events = pending.pending_fit_events
         self._pending = None
 
@@ -324,7 +324,7 @@ class OnlineTrainer:
     def _reload(self) -> bool:
         if self._pending is not None:
             return True
-        token = self._fingerprint()
+        token = self._sink.model_artifact_fingerprint()
         if (
             token is not None
             and token == self._artifact_token
@@ -342,12 +342,6 @@ class OnlineTrainer:
         artifact = loads_artifact(payload, hmac_key=self._hmac_key)
         self._install(artifact, digest, token)
         return True
-
-    def _fingerprint(self) -> str | None:
-        if not isinstance(self._sink, ArtifactFingerprintSink):
-            return None
-        token = self._sink.model_artifact_fingerprint()
-        return None if token is None else str(token)
 
     def _install(self, artifact: ModelArtifact, digest: bytes, token: str | None = None) -> None:
         raw = artifact.dataset.get_raw_interactions()
@@ -377,9 +371,6 @@ class OnlineTrainer:
         return self._extra_raw
 
     def _artifact_replaced(self, pending: _PendingRefresh) -> bool:
-        token = self._fingerprint()
-        if pending.baseline_token is not None and token is not None:
-            return token != pending.baseline_token
         payload = self._sink.read_model_artifact()
         if payload is None:
             return True
@@ -402,8 +393,8 @@ class OnlineTrainer:
     def _write_payload_if_current(self, pending: _PendingRefresh, payload: bytes) -> bool:
         self._fence.ensure()
         expected = pending.baseline_token
-        if isinstance(self._sink, ConditionalArtifactSink) and expected is not None:
-            return bool(self._sink.replace_model_artifact_if(payload, expected))
+        if expected is not None:
+            return self._sink.replace_model_artifact_if(payload, expected)
         if self._artifact_replaced(pending):
             return False
         self._sink.write_model_artifact(payload)

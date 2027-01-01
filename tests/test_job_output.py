@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from support.fakes import FakeSink, raising
 
 from cicerone.job_eval import retrain_fence
 from cicerone.job_output import (
@@ -26,17 +27,25 @@ def test_skip_stale_job_manifest_on_lock_loss() -> None:
 
 def test_ensure_publication_fence_raises_when_retrain_lost() -> None:
     with pytest.raises(LockLostError) as exc_info:
-        ensure_publication_fence(object(), retrain_fence(None, lambda: False))
+        ensure_publication_fence(FakeSink(), retrain_fence(None, lambda: False))
     assert exc_info.value.kind == "retrain"
-    ensure_publication_fence(object(), retrain_fence(None, None))
-    ensure_publication_fence(object(), retrain_fence(None, lambda: True))
+    ensure_publication_fence(FakeSink(), retrain_fence(None, None))
+    ensure_publication_fence(FakeSink(), retrain_fence(None, lambda: True))
+
+
+def test_ensure_publication_fence_raises_when_the_sink_lost_its_writer_lock() -> None:
+    sink = FakeSink()
+    sink.ensure_writer_held = raising(LockLostError("lost", kind="writer"))  # type: ignore[method-assign]
+    with pytest.raises(LockLostError) as exc_info:
+        ensure_publication_fence(sink, WriteFence())
+    assert exc_info.value.kind == "writer"
 
 
 def test_write_job_manifest_writes_fields_as_dict() -> None:
     manifest = JobManifest(triggered_by="cron", top_k=10, generated_at="t")
     written: list[dict] = []
 
-    class _Sink:
+    class _Sink(FakeSink):
         def write_manifest(self, payload: dict, *, skip_if_newer_than=None) -> bool:
             written.append(payload)
             return True
@@ -50,7 +59,7 @@ def test_write_job_manifest_writes_fields_as_dict() -> None:
 def test_write_job_manifest_returns_false_when_sink_skips() -> None:
     seen: list[str | None] = []
 
-    class _SkippingSink:
+    class _SkippingSink(FakeSink):
         def write_manifest(self, payload: dict, *, skip_if_newer_than=None) -> bool:
             seen.append(skip_if_newer_than)
             return False

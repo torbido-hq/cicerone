@@ -8,6 +8,7 @@ from dataclasses import replace
 import pandas as pd
 import pytest
 from support.events import dataset_updater, event_payload, output_updater
+from support.fakes import FakeSink
 
 from cicerone.blending import COLD_START_USER_ID
 from cicerone.config import IOSettings, make_settings
@@ -852,7 +853,7 @@ def test_persist_online_rechecks_busy_after_writer_wait(tmp_path, feature_config
     )
     busy = {"v": False}
 
-    class _Sink:
+    class _Sink(FakeSink):
         def recommendations_write(self):
             busy["v"] = True
             return nullcontext()
@@ -928,9 +929,6 @@ def test_persist_online_fences_without_dataset_lock(tmp_path, feature_config: Fe
     commits: list[int] = []
     owned = {"v": True}
 
-    class _Sink:
-        pass
-
     class _FakeOnline:
         def refresh(self, events):  # type: ignore[no-untyped-def]
             del events
@@ -946,7 +944,7 @@ def test_persist_online_fences_without_dataset_lock(tmp_path, feature_config: Fe
             return None
 
     updater = IncrementalUpdater(
-        sink=_Sink(),  # type: ignore[arg-type]
+        sink=FakeSink(),  # type: ignore[arg-type]
         output_settings=IOSettings(kind="db", options={"database_url": "sqlite+pysqlite://"}),
         feature_config=feature_config,
         top_k=3,

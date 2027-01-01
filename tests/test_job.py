@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from support.dates import RECENT_DAY
-from support.fakes import FakeLock, FakePublisher, raising
+from support.fakes import FakeLock, FakePublisher, FakeSink, raising
 from support.settings import local_output, make_settings
 
 from cicerone import job
@@ -1555,7 +1555,7 @@ def test_write_job_outputs_marks_success_manifest(tmp_path, monkeypatch):
     events = pd.DataFrame({"user_id": ["u1"], "item_id": ["i1"]})
     written: list[object] = []
 
-    class _Sink:
+    class _Sink(FakeSink):
         def write_recommendations(self, frame: pd.DataFrame) -> None:
             written.append(frame)
 
@@ -1613,7 +1613,7 @@ def test_write_job_outputs_keeps_failure_manifest_written(tmp_path, monkeypatch)
     settings = load_settings()
     payloads: list[dict[str, object]] = []
 
-    class _Sink:
+    class _Sink(FakeSink):
         def write_recommendations(self, frame: pd.DataFrame) -> None:
             raise RuntimeError("disk full")
 
@@ -1672,7 +1672,7 @@ def test_finalize_job_writes_failed_manifest_and_closes(tmp_path, monkeypatch):
         publish_error=AssertionError("publish should not run"),
     )
 
-    class _Sink:
+    class _Sink(FakeSink):
         def write_manifest(self, payload: dict[str, object], skip_if_newer_than: str | None = None) -> bool:
             payloads.append(payload)
             return True
@@ -1705,7 +1705,7 @@ def test_finalize_job_keeps_in_flight_error_over_publisher_close_failure(tmp_pat
     monkeypatch.setenv("CICERONE_CONFIG_PATH", _write_config(tmp_path, input_dir, output_dir))
     payloads: list[dict[str, object]] = []
 
-    class _Sink:
+    class _Sink(FakeSink):
         def write_manifest(self, payload: dict[str, object], skip_if_newer_than: str | None = None) -> bool:
             payloads.append(payload)
             return True
@@ -1741,7 +1741,7 @@ def test_finalize_job_keeps_track_output_error_over_manifest_write_failure(tmp_p
     original = OSError("track write failed")
     monkeypatch.setattr(job, "_persist_track_outputs", raising(original))
 
-    class _Sink:
+    class _Sink(FakeSink):
         write_manifest = raising(TypeError("manifest bug"))
 
     sink = _Sink()
@@ -2386,9 +2386,11 @@ def test_job_interrupt_after_success_manifest_keeps_success(tmp_path, monkeypatc
 def test_job_interrupt_after_success_manifest_commit_does_not_rewrite_it(tmp_path, monkeypatch, caplog):
     from contextlib import contextmanager
 
+    from cicerone.io.dataset_store import DatasetOutputSink
+
     output_dir = _write_one_event_job(tmp_path, monkeypatch)
 
-    real_guard = job.recommendations_write_guard
+    real_guard = DatasetOutputSink.recommendations_write
     exits: list[object] = []
 
     @contextmanager
@@ -2406,7 +2408,7 @@ def test_job_interrupt_after_success_manifest_commit_does_not_rewrite_it(tmp_pat
         writes.append(manifest.status)
         return real_write(sink, manifest, **kwargs)
 
-    monkeypatch.setattr(job, "recommendations_write_guard", interrupt_on_first_exit)
+    monkeypatch.setattr(DatasetOutputSink, "recommendations_write", interrupt_on_first_exit)
     monkeypatch.setattr(job, "write_job_manifest", record_write)
     with caplog.at_level("INFO", logger="cicerone.job"), pytest.raises(KeyboardInterrupt):
         job.run()
