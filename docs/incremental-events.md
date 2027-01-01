@@ -69,7 +69,6 @@ Batch I/O and serve packages: [architecture.md](architecture.md).
 - Request-path LightFM / SASRec inference (`GET` stays a lookup)
 - Growing LightFM embeddings for brand-new user/item IDs (those wait for `job.run()`)
 - Sequential `fit_partial` (SASRec/BERT4Rec/HSTU stay batch)
-- A public plugin API (`EventSource` is internal, same spirit as `io/` kinds)
 - Impression/click tracking (`POST /track` — see [evaluation.md](evaluation.md))
 
 ## Event contract
@@ -215,7 +214,8 @@ are a separate cheap path between those runs.
 ## Other sources
 
 `kind` is one of the **shipped** backends: `webhook`, `db`, `s3`,
-`redis_streams`, `kafka`, `rabbitmq`. Annotated examples: `config/cicerone.toml`.
+`redis_streams`, `kafka`, `rabbitmq`, or a
+[custom one](#custom-event-sources). Annotated examples: `config/cicerone.toml`.
 
 ### `db`
 
@@ -487,10 +487,46 @@ the event source `ack`, so a nack/redelivery does not append the same
 interactions twice. If that persist still fails after retries, the pending
 fit is dropped (rows already written).
 
-## Internals
+## Custom event sources
 
-`EventSource` (`connect` / `poll` / `ack` / `health`) is an internal
-interface. Built-in backends register by `kind` at import time; unknown
-kinds raise `ValueError`. Package layout:
-[architecture.md](architecture.md) (`events/`, `serve/events_routes.py`,
-`serve/bootstrap_events.py`).
+Write a class with the five `EventSource` methods from `cicerone.events.base`:
+
+| Method | What it does |
+| --- | --- |
+| `connect()` | opens connections; called again on every poll while `health()` says it is not connected |
+| `poll(max_events)` | returns up to `max_events` `NormalizedEvent`s |
+| `ack(event_ids)` | confirms events and returns the ids it confirmed |
+| `nack(events)` | puts events back and returns the ones it could not keep (the same objects, not copies) |
+| `health()` | returns an `EventSourceHealth` |
+
+It may also define:
+
+- `close()`: called when the worker stops.
+- `heartbeat(events)`: called when an apply starts and then from another thread
+  until it ends, to keep unacked events from being redelivered.
+- `ephemeral_event_ids = True`: for a source whose event ids change on
+  redelivery. The worker then recognises repeats by their content, for events
+  built with `generated_event_id=True`.
+
+Raise `EventSourceError` for a failure the worker should retry. An error it
+doesn't know stops the worker, while serve keeps running.
+
+Register it from your own entry point, before settings are loaded. The
+`cicerone` command does not import your code, so start serve from that entry
+point, with `CICERONE_CONFIG_PATH` set.
+
+```python
+import logging
+
+from cicerone.events.registry import register_event_source
+from cicerone.serve.app import main
+
+logging.basicConfig(level=logging.INFO)
+register_event_source("my_queue", MyQueueSource)  # called with events.options
+main()
+```
+
+Then set `events.kind = "my_queue"` in the config serve reads. Give the
+`cicerone` commands (`job`, `dashboard`) a config without it: they reject a
+kind they don't know. With `events.ha = true`, a custom
+source is polled only by the replica that holds the apply lock, like `db`.

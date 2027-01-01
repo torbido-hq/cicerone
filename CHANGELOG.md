@@ -69,6 +69,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** a custom event source's `ack` must return the acked ids;
+  `None` is no longer read as all acked.
 - Kafka publish enables idempotent producer delivery (`enable.idempotence` and `acks=all`).
 - Kafka ingest reads with `consume()` instead of a one-message `poll(0)` loop.
 - RabbitMQ ingest `nack` uses `basic_nack(requeue=True)` instead of holding an unacked local deque.
@@ -165,7 +167,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `KafkaEventSource` from `cicerone.events.kafka`; `RabbitMQEventSource`
     from `cicerone.events.rabbitmq`; `RedisStreamsEventSource` from
     `cicerone.events.redis_streams`; `build_event_source`,
-    `registered_event_source_kinds` from `cicerone.events.registry`;
+    `register_event_source`, `registered_event_source_kinds` from
+    `cicerone.events.registry`;
     `S3EventSource` from `cicerone.events.s3`; `WebhookEventSource` from
     `cicerone.events.webhook`.
   - `cicerone.experiment`: `PRIMARY_METRIC_WEIGHTED` from
@@ -216,7 +219,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** these unused names, which have no replacement:
   - `cicerone.blending.build_latest_ranking`
   - `cicerone.config.constants.StrategyName` (also `cicerone.config`)
-  - `cicerone.events.registry.register_event_source` (also `cicerone.events`)
   - `cicerone.events.store.count_recommendation_users`
   - `cicerone.io.base.ItemScoresWriter`
   - `cicerone.model.constants.COLLABORATIVE_EPOCHS` (also `cicerone.model`)
