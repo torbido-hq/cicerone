@@ -35,6 +35,15 @@ from cicerone.track.store_common import lookback_since
 logger = logging.getLogger(__name__)
 _CATALOG_PREFIXES = ("CatalogCoverage", "MeanInvUserFreq", "AvgRecPopularity")
 _DIVERSITY_PREFIXES = ("IntraListDiversity", "Serendipity")
+# Replay metrics compared with the previous run.
+_DELTA_PREFIXES = {
+    "ndcg": "NDCG",
+    "coverage": "CatalogCoverage",
+    "miuf": "MeanInvUserFreq",
+    "popularity": "AvgRecPopularity",
+    "ild": "IntraListDiversity",
+    "serendipity": "Serendipity",
+}
 _TRACK_REC_COLUMNS = (USER_COLUMN, ITEM_COLUMN, SOURCE_COLUMN, VARIANT_COLUMN, "generated_at")
 
 
@@ -104,8 +113,7 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
             track_eval,
             served_eval,
             recent_runs,
-            skip_first_track=not used_live_track,
-            skip_first_replay=True,
+            track_live=used_live_track,
             current_stamp=current_stamp,
         ),
         "quality_history": recent_runs,
@@ -247,24 +255,18 @@ def _quality_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-def _format_delta_rate(delta: float | None) -> str:
-    if delta is None:
-        return "—"
-    sign = "+" if delta > 0 else ""
-    return f"{sign}{delta * 100:.2f} pp"
-
-
-def _format_delta_metric(delta: float | None) -> str:
-    if delta is None:
-        return "—"
-    sign = "+" if delta > 0 else ""
-    return f"{sign}{delta:.4f}"
-
-
-def _subtract(current: float | None, previous: float | None) -> float | None:
+def _format_delta_rate(current: float | None, previous: float | None) -> str:
     if current is None or previous is None:
-        return None
-    return current - previous
+        return "—"
+    delta = current - previous
+    return f"{'+' if delta > 0 else ''}{delta * 100:.2f} pp"
+
+
+def _format_delta_metric(current: float | None, previous: float | None) -> str:
+    if current is None or previous is None:
+        return "—"
+    delta = current - previous
+    return f"{'+' if delta > 0 else ''}{delta:.4f}"
 
 
 def _eval_stamp(value: object) -> str | None:
@@ -273,64 +275,24 @@ def _eval_stamp(value: object) -> str | None:
     return None
 
 
-def _same_served_eval(left: object, right: object) -> bool:
-    if not isinstance(left, dict) or not isinstance(right, dict):
-        return False
-    left_stamp = _eval_stamp(left.get("generated_at"))
-    right_stamp = _eval_stamp(right.get("generated_at"))
-    return bool(left_stamp and right_stamp and left_stamp == right_stamp)
+def _served_stamp(served_eval: dict[str, Any] | None) -> str | None:
+    return _eval_stamp(served_eval.get("generated_at") if served_eval else None)
 
 
-def _previous_quality_row(
-    history: list[dict[str, Any]],
-    *,
-    skip_current: bool,
-    current_stamp: str | None = None,
-    current_served: dict[str, Any] | None = None,
+def _previous_run(
+    history: list[dict[str, Any]], *, current_stamp: str | None, served_stamp: str | None
 ) -> dict[str, Any] | None:
-    if not skip_current:
-        return history[0] if history else None
-    served_stamp = _eval_stamp(current_served.get("generated_at") if current_served else None)
-    if current_stamp is None and served_stamp is None:
+    """The newest run before the current report, which is usually in ``history`` itself."""
+    if current_stamp is None:
         return history[1] if len(history) > 1 else None
     for row in history:
         row_stamp = _eval_stamp(row.get("generated_at"))
-        if current_stamp and row_stamp and row_stamp > current_stamp:
+        if row_stamp and row_stamp > current_stamp:
             continue
-        if _same_served_eval(row.get("served_eval"), current_served):
+        if served_stamp and _served_stamp(row.get("served_eval")) == served_stamp:
             continue
         return row
     return None
-
-
-def _empty_quality_deltas() -> dict[str, str | None]:
-    return {
-        "ctr": "—",
-        "cvr_click": "—",
-        "ndcg": "—",
-        "ndcg_name": None,
-        "coverage": "—",
-        "coverage_name": None,
-        "miuf": "—",
-        "miuf_name": None,
-        "popularity": "—",
-        "popularity_name": None,
-        "ild": "—",
-        "ild_name": None,
-        "serendipity": "—",
-        "serendipity_name": None,
-    }
-
-
-def _named_cutoff_delta(
-    current_name: str | None,
-    current_value: float | None,
-    previous_name: str | None,
-    previous_value: float | None,
-) -> str:
-    if current_name and previous_name and current_name != previous_name:
-        previous_value = None
-    return _format_delta_metric(_subtract(current_value, previous_value))
 
 
 def _quality_deltas(
@@ -338,61 +300,23 @@ def _quality_deltas(
     served_eval: dict[str, Any] | None,
     history: list[dict[str, Any]],
     *,
-    skip_first_track: bool,
-    skip_first_replay: bool,
+    track_live: bool,
     current_stamp: str | None = None,
 ) -> dict[str, str | None]:
-    out = _empty_quality_deltas()
-    ndcg_name, ndcg = _metric_at_largest_k(served_eval, "NDCG")
-    coverage_name, coverage = _metric_at_largest_k(served_eval, "CatalogCoverage")
-    miuf_name, miuf = _metric_at_largest_k(served_eval, "MeanInvUserFreq")
-    popularity_name, popularity = _metric_at_largest_k(served_eval, "AvgRecPopularity")
-    ild_name, ild = _metric_at_largest_k(served_eval, "IntraListDiversity")
-    serendipity_name, serendipity = _metric_at_largest_k(served_eval, "Serendipity")
-    out["ndcg_name"] = ndcg_name
-    out["coverage_name"] = coverage_name
-    out["miuf_name"] = miuf_name
-    out["popularity_name"] = popularity_name
-    out["ild_name"] = ild_name
-    out["serendipity_name"] = serendipity_name
-    track_previous = _previous_quality_row(
-        history,
-        skip_current=skip_first_track,
-        current_stamp=current_stamp,
-        current_served=served_eval,
+    previous = (
+        _previous_run(history, current_stamp=current_stamp, served_stamp=_served_stamp(served_eval)) or {}
     )
-    if track_previous is not None:
-        out["ctr"] = _format_delta_rate(
-            _subtract(_overall_float(track_eval, "ctr"), track_previous.get("ctr"))
-        )
-        out["cvr_click"] = _format_delta_rate(
-            _subtract(_overall_float(track_eval, "cvr_click"), track_previous.get("cvr_click"))
-        )
-    replay_previous = _previous_quality_row(
-        history,
-        skip_current=skip_first_replay,
-        current_stamp=current_stamp,
-        current_served=served_eval,
-    )
-    if replay_previous is None:
-        return out
-    prev_served = replay_previous.get("served_eval")
-    prev_ndcg_name, prev_ndcg = _metric_at_largest_k(prev_served, "NDCG")
-    prev_coverage_name, prev_coverage = _metric_at_largest_k(prev_served, "CatalogCoverage")
-    prev_miuf_name, prev_miuf = _metric_at_largest_k(prev_served, "MeanInvUserFreq")
-    prev_popularity_name, prev_popularity = _metric_at_largest_k(prev_served, "AvgRecPopularity")
-    prev_ild_name, prev_ild = _metric_at_largest_k(prev_served, "IntraListDiversity")
-    prev_serendipity_name, prev_serendipity = _metric_at_largest_k(prev_served, "Serendipity")
-    out["ndcg"] = _named_cutoff_delta(ndcg_name, ndcg, prev_ndcg_name, prev_ndcg)
-    out["coverage"] = _named_cutoff_delta(coverage_name, coverage, prev_coverage_name, prev_coverage)
-    out["miuf"] = _named_cutoff_delta(miuf_name, miuf, prev_miuf_name, prev_miuf)
-    out["popularity"] = _named_cutoff_delta(
-        popularity_name, popularity, prev_popularity_name, prev_popularity
-    )
-    out["ild"] = _named_cutoff_delta(ild_name, ild, prev_ild_name, prev_ild)
-    out["serendipity"] = _named_cutoff_delta(
-        serendipity_name, serendipity, prev_serendipity_name, prev_serendipity
-    )
+    # Live metrics are newer than every stored run.
+    track_previous = next(iter(history), {}) if track_live else previous
+    out: dict[str, str | None] = {
+        rate: _format_delta_rate(_overall_float(track_eval, rate), track_previous.get(rate))
+        for rate in ("ctr", "cvr_click")
+    }
+    for key, prefix in _DELTA_PREFIXES.items():
+        name, value = _metric_at_largest_k(served_eval, prefix)
+        previous_name, previous_value = _metric_at_largest_k(previous.get("served_eval"), prefix)
+        out[f"{key}_name"] = name
+        out[key] = _format_delta_metric(value, previous_value if name == previous_name else None)
     return out
 
 
