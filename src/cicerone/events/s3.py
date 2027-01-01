@@ -184,14 +184,13 @@ class S3EventSource(S3ListPoll, S3SqsPoll, EventSource):
         confirmed: list[str] = []
         with self._lock:
             for event_id in event_ids:
-                eid = str(event_id)
-                if eid in self._in_flight:
-                    confirmed.append(eid)
-                self._in_flight.pop(eid, None)
-                batch = self._event_batch.pop(eid, None)
+                if event_id in self._in_flight:
+                    confirmed.append(event_id)
+                self._in_flight.pop(event_id, None)
+                batch = self._event_batch.pop(event_id, None)
                 if batch is None:
                     continue
-                batch.remaining.discard(eid)
+                batch.remaining.discard(event_id)
             completed.extend(self._pop_completed_batches_unlocked())
             sqs = self._sqs
             queue_url = self._queue_url

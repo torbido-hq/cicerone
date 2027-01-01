@@ -216,9 +216,7 @@ class OnlineTrainer:
             return OnlineRefreshResult(rows=empty_online_rows(), sequential_skipped=True)
 
         batch = events_to_dataframe(events)
-        users = batch[USER_COLUMN].astype(str)
-        items = batch[ITEM_COLUMN].astype(str)
-        known_mask = users.isin(self._hot_users) & items.isin(self._hot_items)
+        known_mask = batch[USER_COLUMN].isin(self._hot_users) & batch[ITEM_COLUMN].isin(self._hot_items)
         dropped = int((~known_mask).sum())
         known = batch.loc[known_mask]
         if known.empty:
@@ -235,9 +233,6 @@ class OnlineTrainer:
                 events_known=int(len(known)),
             )
 
-        extra = extra.copy()
-        extra[Columns.User] = extra[Columns.User].astype(str)
-        extra[Columns.Item] = extra[Columns.Item].astype(str)
         extra_raw = _merge_interaction_frames(self._pending_extra(), extra)
         extra_raw = _trim_recent_interactions(extra_raw, self._max_extra_interactions)
         if extra_raw.empty:
@@ -266,7 +261,7 @@ class OnlineTrainer:
             fitted = {**fitted, "collaborative": collaborative}
             artifact = replace(artifact, fitted={**artifact.fitted, "collaborative": collaborative})
 
-        target_users = sorted({str(user_id) for user_id in extra_raw[Columns.User].unique()})
+        target_users = sorted(extra_raw[Columns.User].unique())
         built = BuiltDataset(
             dataset=working,
             interactions=working.get_raw_interactions(),

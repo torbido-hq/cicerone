@@ -187,7 +187,7 @@ class UpdaterMerge:
         online_rows: pd.DataFrame | None = None,
         allowed: frozenset[str] | None = None,
     ) -> pd.DataFrame:
-        user_batch = self._signal_rows(batch[batch[USER_COLUMN].astype(str) == user_id], weights)
+        user_batch = self._signal_rows(batch[batch[USER_COLUMN] == user_id], weights)
         if user_batch.empty:
             return _kept_list(_restrict_items(prior, allowed), user_id, self._top_k)
         if not prior.empty and SOURCE_COLUMN in prior.columns:
@@ -205,7 +205,6 @@ class UpdaterMerge:
             preserved_ids.update(online_part[ITEM_COLUMN].astype(str))
         boost_items = (
             user_batch.sort_values("occurred_at", ascending=False, kind="mergesort")[ITEM_COLUMN]
-            .astype(str)
             .drop_duplicates()
             .tolist()
         )

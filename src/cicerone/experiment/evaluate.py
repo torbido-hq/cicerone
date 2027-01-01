@@ -67,13 +67,13 @@ def user_outcome(
     if primary_metric != PRIMARY_METRIC_WEIGHTED:
         matched = frame[frame["event_type"].astype(str) == primary_metric]
         counts = matched.groupby(USER_COLUMN).size()
-        return {str(user_id): float(count) for user_id, count in counts.items()}
+        return {user_id: float(count) for user_id, count in counts.items()}
     weights = frame["event_type"].astype(str).map(event_weights).fillna(0.0).astype(float)
     if "quantity" in frame.columns:
         quantity = pd.to_numeric(frame["quantity"], errors="coerce").fillna(1.0)
         weights = weights * quantity
     totals = pd.DataFrame({USER_COLUMN: frame[USER_COLUMN], "_w": weights}).groupby(USER_COLUMN)["_w"].sum()
-    return {str(user_id): float(total) for user_id, total in totals.items()}
+    return {user_id: float(total) for user_id, total in totals.items()}
 
 
 def evaluate_experiment(
@@ -121,9 +121,9 @@ def evaluate_experiment(
             )
     elif not events.empty and USER_COLUMN in events.columns:
         for user_id in events[USER_COLUMN].astype(str).unique():
-            assigned[str(user_id)] = assign_variant(
+            assigned[user_id] = assign_variant(
                 experiment.id,
-                str(user_id),
+                user_id,
                 variants,
                 promoted_variant=promoted_variant,
             )

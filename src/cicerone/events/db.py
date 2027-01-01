@@ -221,12 +221,11 @@ class DbEventSource(EventSource):
         confirmed: list[str] = []
         with self._lock:
             for event_id in event_ids:
-                eid = str(event_id)
-                delivery = self._in_flight.get(eid)
+                delivery = self._in_flight.get(event_id)
                 if delivery is None or delivery.state != "pending":
                     continue
                 delivery.state = "acked"
-                confirmed.append(eid)
+                confirmed.append(event_id)
             self._advance_unlocked()
         return tuple(confirmed)
 

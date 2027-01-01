@@ -203,8 +203,7 @@ class QueuedEventSource:
         resolved: list[tuple[str, Any]] = []
         with self._lock:
             for event_id in event_ids:
-                eid = str(event_id)
-                handle = self._delivery_handle(eid)
+                handle = self._delivery_handle(event_id)
                 if handle is not None:
-                    resolved.append((eid, handle))
+                    resolved.append((event_id, handle))
         return resolved
