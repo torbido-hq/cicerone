@@ -86,6 +86,7 @@ def test_item_row_or_none_found_and_missing_column():
         (["ipa"], ["ipa"]),
         ([], []),
         (["ipa", None], ["ipa", None]),
+        ([1.5, None], [1.5, None]),
         ([["a", "b"], ["c"]], [["a", "b"], ["c"]]),
         ({"tags": ["vip"]}, {"tags": ["vip"]}),
         ([pd.Timestamp("2026-01-01")], ["2026-01-01T00:00:00"]),
