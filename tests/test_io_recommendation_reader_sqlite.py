@@ -681,6 +681,53 @@ def test_sqlite_write_manifest_skips_on_newer_datetime_column(tmp_path):
     assert sink.write_manifest({"status": "failed"}, skip_if_newer_than="2026-01-01T00:00:00+00:00") is False
 
 
+def test_sqlite_incremental_write_keeps_old_rows_when_the_insert_fails(tmp_path, monkeypatch):
+    sink = DatabaseOutputSink({"database_url": _sqlite_url(tmp_path)})
+    rows = pd.DataFrame([{"user_id": "u1", "item_id": "old", "rank": 1, "score": 0.9, "source": "latest"}])
+    sink.write_recommendations(rows)
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_sql", raising(OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            sink.replace_recommendations_for_users(rows.assign(item_id="new"), user_ids=["u1"])
+    with sink._engine.connect() as conn:
+        assert list(conn.execute(text("SELECT item_id FROM recommendations")).scalars()) == ["old"]
+
+
+def test_sqlite_items_snapshot_keeps_the_old_table_when_the_lock_is_lost_while_recreating(
+    tmp_path, monkeypatch
+):
+    held = {"ok": True}
+    sink = DatabaseOutputSink(
+        {"database_url": _sqlite_url(tmp_path)}, fence=WriteFence(check=lambda: held["ok"])
+    )
+    sink.write_items_snapshot(pd.DataFrame([{"item_id": "old"}]))
+    original = pd.DataFrame.to_sql
+
+    def _to_sql(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        original(self, *args, **kwargs)
+        held["ok"] = False
+
+    monkeypatch.setattr(pd.DataFrame, "to_sql", _to_sql)
+    with pytest.raises(LockLostError):
+        sink.write_items_snapshot(pd.DataFrame([{"item_id": "new", "price": 1}]))
+    with sink._engine.connect() as conn:
+        assert [tuple(row) for row in conn.execute(text("SELECT * FROM recommendation_items"))] == [("old",)]
+
+
+def test_sqlite_item_scores_keep_a_legacy_table_when_the_insert_fails(tmp_path, monkeypatch):
+    sink = DatabaseOutputSink({"database_url": _sqlite_url(tmp_path)})
+    with sink._engine.begin() as conn:
+        conn.execute(text("CREATE TABLE item_scores (item_id TEXT)"))
+        conn.execute(text("INSERT INTO item_scores VALUES ('old')"))
+    monkeypatch.setattr(pd.DataFrame, "to_sql", raising(OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        sink.write_item_scores(
+            pd.DataFrame([{"item_id": "i1", "popular_score": 2.0, "latest_score": 1.0, "n_users": 3}])
+        )
+    with sink._engine.connect() as conn:
+        assert list(conn.execute(text("SELECT item_id FROM item_scores")).scalars()) == ["old"]
+
+
 def test_sqlite_db_sink_fence_rejects_writes(tmp_path):
     url = _sqlite_url(tmp_path)
     owned = {"v": True}

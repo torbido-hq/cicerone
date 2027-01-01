@@ -54,6 +54,7 @@ from cicerone.io.engines import (
     create_db_engine,
     is_mysql_family,
     quote_identifier,
+    savepoint_safe_begin,
     sql_source,
     store_table,
 )
@@ -481,9 +482,9 @@ class DatabaseOutputSink:
             logger.warning("Recreating table %r: it is missing column(s) %s", table, missing)
             conn.execute(text(f"DROP TABLE {quote_identifier(conn, table)}"))
 
-    def _swap_in_new_table(self, conn: Connection, table: str, df: pd.DataFrame) -> None:
+    def _swap_in_new_table(self, conn: Connection, table: str, df: pd.DataFrame, missing: list[str]) -> None:
         """Replace ``table`` on MySQL, where DROP and CREATE commit at once and readers would see them."""
-        logger.warning("Recreating table %r with the columns it is missing", table)
+        logger.warning("Recreating table %r: it is missing column(s) %s", table, missing)
         names = (table, f"{table}__new", f"{table}__old")
         current, new, old = (quote_identifier(conn, name) for name in names)
         conn.execute(text(f"DROP TABLE IF EXISTS {new}, {old}"))
@@ -675,7 +676,7 @@ class DatabaseOutputSink:
         count_sql = text(f"SELECT COUNT(DISTINCT {quoted_user}) FROM {quoted_table}")
         if applied_keys:
             self._create_applied_events_table()
-        with self._engine.begin() as conn:
+        with self._engine.connect() as conn, savepoint_safe_begin(conn):
             self._fence.ensure()
             savepoint = conn.begin_nested()
             try:
@@ -827,10 +828,10 @@ class DatabaseOutputSink:
     def write_items_snapshot(self, df: pd.DataFrame) -> None:
         table = table_option(self._options, "recommendation_items_table", DEFAULT_RECOMMENDATION_ITEMS_TABLE)
         logger.info("Writing %d item snapshot rows to database table %r", len(df), table)
-        with self.recommendations_write(), self._engine.begin() as conn:
+        with self.recommendations_write(), self._engine.connect() as conn, savepoint_safe_begin(conn):
             self._fence.ensure()
-            if is_mysql_family(conn) and _missing_columns(conn, table, df.columns):
-                self._swap_in_new_table(conn, table, df)
+            if is_mysql_family(conn) and (missing := _missing_columns(conn, table, df.columns)):
+                self._swap_in_new_table(conn, table, df, missing)
             else:
                 self._drop_table_missing_columns(conn, table, df.columns)
                 self._replace_frame(conn, table, df)
@@ -839,7 +840,7 @@ class DatabaseOutputSink:
         table = table_option(self._options, "item_scores_table", DEFAULT_ITEM_SCORES_TABLE)
         df = normalize_item_scores(df)
         logger.info("Writing %d item score rows to database table %r", len(df), table)
-        with self.recommendations_write(), self._engine.begin() as conn:
+        with self.recommendations_write(), self._engine.connect() as conn, savepoint_safe_begin(conn):
             self._fence.ensure()
             self._drop_table_missing_columns(conn, table, ITEM_SCORES_COLUMNS)
             self._replace_frame(conn, table, df)
