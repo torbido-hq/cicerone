@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
-from pandas.io.sql import SQLDatabase, SQLTable
 from sqlalchemy import (
     BigInteger,
     Boolean,
@@ -186,13 +185,6 @@ def add_missing_columns(engine: Any, table: str, columns: Mapping[str, TypeEngin
                 raise
 
 
-def _to_sql_types(engine: Engine, table: str, df: pd.DataFrame) -> dict[str, TypeEngine[Any]]:
-    """The column types ``to_sql`` would create ``table`` with."""
-    with SQLDatabase(engine) as database:
-        created = SQLTable(table, database, frame=df, index=False).table
-    return {column.name: column.type for column in created.columns}
-
-
 # Typed by name, so a manifest holding None for one still creates a numeric column.
 _MANIFEST_COLUMN_TYPES: dict[str, type[BigInteger | Float | Boolean]] = {
     "n_events": BigInteger,
@@ -275,23 +267,19 @@ def _drop_long_item_ids(neighbors: pd.DataFrame) -> pd.DataFrame:
     return neighbors.loc[~too_long]
 
 
-def _missing_item_scores_columns(conn: Connection, table: str) -> list[str]:
-    inspector = inspect(conn)
+def _missing_columns(bind: Engine | Connection, table: str, columns: Iterable[str]) -> list[str]:
+    inspector = inspect(bind)
     if not inspector.has_table(table):
         return []
-    existing = {column["name"] for column in inspector.get_columns(table)}
-    return [column for column in ITEM_SCORES_COLUMNS if column not in existing]
+    # Only Postgres tells quoted column names apart by case.
+    fold = str if bind.dialect.name == "postgresql" else str.lower
+    existing = {fold(column["name"]) for column in inspector.get_columns(table)}
+    return [column for column in columns if fold(column) not in existing]
 
 
 def _missing_optional_recommendation_columns(engine: Engine, table: str, frame: pd.DataFrame) -> list[str]:
     wanted = [column for column in (REASONS_COLUMN, VARIANT_COLUMN) if column in frame.columns]
-    if not wanted:
-        return []
-    inspector = inspect(engine)
-    if not inspector.has_table(table):
-        return []
-    existing = {column["name"] for column in inspector.get_columns(table)}
-    return [column for column in wanted if column not in existing]
+    return _missing_columns(engine, table, wanted) if wanted else []
 
 
 def _require_optional_recommendation_columns(engine: Engine, table: str, frame: pd.DataFrame) -> None:
@@ -486,6 +474,23 @@ class DatabaseOutputSink:
                 self._fence.ensure()
                 self._clear_applied_keys(conn, table)
                 self._replace_frame(conn, table, df)
+
+    def _drop_table_missing_columns(self, conn: Connection, table: str, columns: Iterable[str]) -> None:
+        missing = _missing_columns(conn, table, columns)
+        if missing:
+            logger.warning("Recreating table %r: it is missing column(s) %s", table, missing)
+            conn.execute(text(f"DROP TABLE {quote_identifier(conn, table)}"))
+
+    def _swap_in_new_table(self, conn: Connection, table: str, df: pd.DataFrame) -> None:
+        """Replace ``table`` on MySQL, where DROP and CREATE commit at once and readers would see them."""
+        logger.warning("Recreating table %r with the columns it is missing", table)
+        names = (table, f"{table}__new", f"{table}__old")
+        current, new, old = (quote_identifier(conn, name) for name in names)
+        conn.execute(text(f"DROP TABLE IF EXISTS {new}, {old}"))
+        self._append_frame(conn, names[1], df)
+        self._fence.ensure()
+        conn.execute(text(f"RENAME TABLE {current} TO {old}, {new} TO {current}"))
+        conn.execute(text(f"DROP TABLE {old}"))
 
     def _replace_frame(self, conn: Connection, table: str, df: pd.DataFrame) -> None:
         _clear_table_for_replace(conn, table)
@@ -822,10 +827,12 @@ class DatabaseOutputSink:
     def write_items_snapshot(self, df: pd.DataFrame) -> None:
         table = table_option(self._options, "recommendation_items_table", DEFAULT_RECOMMENDATION_ITEMS_TABLE)
         logger.info("Writing %d item snapshot rows to database table %r", len(df), table)
-        with self.recommendations_write():
+        with self.recommendations_write(), self._engine.begin() as conn:
             self._fence.ensure()
-            add_missing_columns(self._engine, table, _to_sql_types(self._engine, table, df))
-            with self._engine.begin() as conn:
+            if is_mysql_family(conn) and _missing_columns(conn, table, df.columns):
+                self._swap_in_new_table(conn, table, df)
+            else:
+                self._drop_table_missing_columns(conn, table, df.columns)
                 self._replace_frame(conn, table, df)
 
     def write_item_scores(self, df: pd.DataFrame) -> None:
@@ -834,10 +841,7 @@ class DatabaseOutputSink:
         logger.info("Writing %d item score rows to database table %r", len(df), table)
         with self.recommendations_write(), self._engine.begin() as conn:
             self._fence.ensure()
-            missing = _missing_item_scores_columns(conn, table)
-            if missing:
-                logger.warning("Replacing legacy item_scores table %r missing column(s) %s", table, missing)
-                conn.execute(text(f"DROP TABLE {quote_identifier(conn, table)}"))
+            self._drop_table_missing_columns(conn, table, ITEM_SCORES_COLUMNS)
             self._replace_frame(conn, table, df)
 
     def write_surfaces(
