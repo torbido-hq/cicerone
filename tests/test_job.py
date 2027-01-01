@@ -2419,6 +2419,7 @@ def test_job_outputs_are_not_partial_when_only_the_lock_release_fails(tmp_path, 
     with pytest.raises(OSError, match="release failed"):
         job.run()
     manifest = json.loads((output_dir / "manifest.json").read_text())
+    assert (output_dir / "recommendations.parquet").exists()
     assert (manifest["status"], manifest["partial_outputs"]) == ("failed", False)
 
 
