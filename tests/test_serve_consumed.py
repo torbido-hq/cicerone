@@ -323,10 +323,12 @@ def test_consumed_item_ids_for_users_bulk_error_falls_back_per_user():
     )
     overlay = ConsumedOverlay()
     overlay.add_many([("u1", "i2")])
+    before = registry_metric_value("cicerone_consumed_history_failures_total")
     assert consumed_item_ids_for_users(["u1", "u2"], history=history, overlay=overlay, lookback=10) == {
         "u1": {"i1", "i2"},
         "u2": {"i3"},
     }
+    assert registry_metric_value("cicerone_consumed_history_failures_total") == before
     assert history.bulk == 1
     assert history.single == 2
 
