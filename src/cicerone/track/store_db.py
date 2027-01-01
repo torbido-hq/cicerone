@@ -21,7 +21,6 @@ from cicerone.config.constants import MYSQL_KEY_CHARS, ConfigError
 from cicerone.io.db_errors import (
     MISSING_TABLE_ERRORS,
     is_missing_column_any_backend,
-    is_missing_column_error,
     is_missing_table_error,
 )
 from cicerone.io.db_store import add_missing_columns
@@ -301,6 +300,12 @@ def delete_rows_for_user(
     user_column = sql_identifier(user_column, option="user_column")
     # The column stays unquoted: SQLite treats an unknown quoted name as a string.
     match = f"TRIM(CAST({user_column} AS VARCHAR)) = :user_id"
+    if is_mysql_family(conn):
+        # As bytes: the default collation would also match ids that differ only in case.
+        match = f"CAST(TRIM(CAST({user_column} AS CHAR)) AS BINARY) = :user_id"
+    elif conn.dialect.name == "postgresql":
+        # The column's own collation can be case-insensitive.
+        match = f'TRIM(CAST({user_column} AS VARCHAR)) COLLATE "C" = :user_id'
     delete_sql = text(f"DELETE FROM {quote_identifier(conn, table)} WHERE {match}")
     try:
         with conn.begin_nested():
@@ -309,7 +314,7 @@ def delete_rows_for_user(
             fence()
             return removed
     except MISSING_TABLE_ERRORS as exc:
-        if is_missing_column_error(exc):
+        if is_missing_column_any_backend(exc):
             raise ValueError(f"{table} is missing {user_column}") from exc
         if is_missing_table_error(exc):
             return 0

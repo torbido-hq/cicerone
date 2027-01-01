@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, make_url, text
 from support.settings import local_output, sqlite_output
 
 from cicerone.cli import main
@@ -18,6 +18,7 @@ from cicerone.io.dataset_store import DatasetOutputSink
 from cicerone.io.db_store import DatabaseOutputSink
 from cicerone.locks import WriteFence
 from cicerone.track.store import TrackStore
+from cicerone.track.store_db import delete_rows_for_user
 
 
 def _local(tmp_path) -> IOSettings:
@@ -54,15 +55,19 @@ def _seed(output: IOSettings) -> None:
     )
 
 
+def _stored_user_ids(output: IOSettings, table: str = "recommendations") -> pd.DataFrame:
+    engine = create_engine(output.options["database_url"])
+    table = output.options.get(f"{table}_table", table)
+    frame = pd.read_sql(f"SELECT user_id FROM {table}", engine)
+    engine.dispose()
+    return frame
+
+
 def _remaining_users(output: IOSettings) -> set[str]:
     if output.kind == "dataset":
         frame = pd.read_parquet(output.options["path"] + "/recommendations.parquet")
     else:
-        from sqlalchemy import create_engine
-
-        engine = create_engine(output.options["database_url"])
-        frame = pd.read_sql('SELECT user_id FROM "recommendations"', engine)
-        engine.dispose()
+        frame = _stored_user_ids(output)
     track_users = {row["user_id"] for row in TrackStore(output).read_rows()}
     history = TrackStore(output).read_history()
     exposure_users = {row["user_id"] for row in ExperimentStore(output).read_exposures()}
@@ -80,15 +85,90 @@ def test_forget_user_on_local_dataset_keeps_other_users(tmp_path) -> None:
     assert _remaining_users(output) == {"u2"}
 
 
-def test_forget_user_on_sqlite_keeps_other_users(tmp_path) -> None:
-    output = IOSettings(kind="db", options={"database_url": f"sqlite+pysqlite:///{tmp_path / 'out.db'}"})
-    _seed(output)
-    result = forget_user(output, " u1 ", fence=WriteFence())
+def test_forget_user_on_a_database_keeps_other_users(track_db_output) -> None:
+    _seed(track_db_output)
+    result = forget_user(track_db_output, " u1 ", fence=WriteFence())
     assert result.recommendations == 1
     assert result.track == 1
     assert result.exposures == 1
     assert result.history == 1
-    assert _remaining_users(output) == {"u2"}
+    assert _remaining_users(track_db_output) == {"u2"}
+
+
+def test_forget_user_on_mysql_lets_other_users_write(mysql_track_output) -> None:
+    _seed(mysql_track_output)
+    url = make_url(mysql_track_output.options["database_url"]).update_query_dict(
+        {"init_command": "SET SESSION innodb_lock_wait_timeout = 1"}
+    )
+    options = {**mysql_track_output.options, "database_url": url.render_as_string(hide_password=False)}
+    other = IOSettings(kind="db", options=options)
+    users: list[str] = []
+
+    def write_while_erasing() -> bool:
+        user = f"new{len(users)}"
+        users.append(user)
+        TrackStore(other).append_accepted_rows(
+            [{"event_id": user, "kind": "impression", "user_id": user, "item_id": "i"}]
+        )
+        ExperimentStore(other).append_exposures(
+            [{"user_id": user, "experiment_id": "exp", "variant": "control"}]
+        )
+        return True
+
+    forget_user(mysql_track_output, "u1", fence=WriteFence(check=write_while_erasing))
+    assert users
+    for table in ("track", "exposures"):
+        assert set(_stored_user_ids(mysql_track_output, table)["user_id"]) == {"u2", *users}
+
+
+@pytest.mark.parametrize(
+    ("stored", "erased", "kept"),
+    [
+        (["u1", " u1 ", "U1", "ú1", "u12"], "u1", ["U1", "ú1", "u12"]),
+        (["ú1", "u1"], "ú1", ["u1"]),
+        ([1, 1, 12], "1", [12]),
+    ],
+)
+def test_delete_rows_matches_only_that_id(track_db_output, stored, erased, kept) -> None:
+    engine = create_engine(track_db_output.options["database_url"])
+    table = track_db_output.options["recommendations_table"]
+    pd.DataFrame({"user_id": stored}).to_sql(table, engine, index=False)
+    with engine.begin() as conn:
+        removed = delete_rows_for_user(conn, table, erased, fence=lambda: None)
+    engine.dispose()
+    assert removed == len(stored) - len(kept)
+    assert sorted(_stored_user_ids(track_db_output)["user_id"]) == sorted(kept)
+
+
+def test_delete_rows_ignores_a_case_insensitive_column_collation(non_mysql_track_output) -> None:
+    engine = create_engine(non_mysql_track_output.options["database_url"])
+    table = non_mysql_track_output.options["recommendations_table"]
+    collation = "NOCASE" if engine.dialect.name == "sqlite" else f"nocase_{table}"
+    with engine.connect() as conn:
+        if engine.dialect.name == "postgresql":
+            conn.execute(
+                text(
+                    f"CREATE COLLATION {collation}"
+                    " (provider = icu, locale = 'und-u-ks-level2', deterministic = false)"
+                )
+            )
+        conn.execute(text(f"CREATE TABLE {table} (user_id TEXT COLLATE {collation})"))
+        conn.execute(text(f"INSERT INTO {table} VALUES ('u1'), ('U1')"))
+        assert delete_rows_for_user(conn, table, "u1", fence=lambda: None) == 1
+        assert conn.execute(text(f"SELECT user_id FROM {table}")).scalars().all() == ["U1"]
+        conn.rollback()
+    engine.dispose()
+
+
+def test_delete_rows_matches_accents_in_a_latin1_column(mysql_track_output) -> None:
+    engine = create_engine(mysql_track_output.options["database_url"])
+    table = mysql_track_output.options["recommendations_table"]
+    with engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE {table} (user_id VARCHAR(20) CHARACTER SET latin1)"))
+        conn.execute(text(f"INSERT INTO {table} VALUES ('ú1'), ('u1')"))
+        assert delete_rows_for_user(conn, table, "ú1", fence=lambda: None) == 1
+    engine.dispose()
+    assert list(_stored_user_ids(mysql_track_output)["user_id"]) == ["u1"]
 
 
 def test_forget_user_missing_output_is_zero(tmp_path) -> None:
@@ -366,8 +446,6 @@ def test_delete_rows_reraises_database_errors_that_are_not_missing_tables() -> N
     from sqlalchemy.dialects import sqlite
     from sqlalchemy.exc import OperationalError
 
-    from cicerone.track.store_db import delete_rows_for_user
-
     class _Conn:
         dialect = sqlite.dialect()
 
@@ -430,28 +508,23 @@ def test_history_without_user_id_leaves_recommendations(tmp_path) -> None:
     assert list(pd.read_parquet(tmp_path / "recommendations.parquet")["user_id"]) == ["u1"]
 
 
-def test_sqlite_schema_error_rolls_back_earlier_deletes(tmp_path) -> None:
-    output = IOSettings(kind="db", options={"database_url": f"sqlite+pysqlite:///{tmp_path / 'out.db'}"})
-    _seed(output)
-    engine = create_engine(output.options["database_url"])
+def test_schema_error_rolls_back_earlier_deletes(track_db_output) -> None:
+    _seed(track_db_output)
+    history = track_db_output.options["history_table"]
+    engine = create_engine(track_db_output.options["database_url"])
     with engine.begin() as conn:
-        conn.execute(text("DROP TABLE recommendation_history"))
-        conn.execute(text("CREATE TABLE recommendation_history (item_id TEXT)"))
-        conn.execute(text("INSERT INTO recommendation_history (item_id) VALUES ('i-u1')"))
-    with pytest.raises(ValueError, match="user_id"):
-        forget_user(output, "u1", fence=WriteFence())
-    recommendations = pd.read_sql('SELECT user_id FROM "recommendations"', engine)
-    track = pd.read_sql('SELECT user_id FROM "recommendation_track"', engine)
-    exposures = pd.read_sql('SELECT user_id FROM "recommendation_exposures"', engine)
+        conn.execute(text(f"DROP TABLE {history}"))
+        conn.execute(text(f"CREATE TABLE {history} (item_id TEXT)"))
+        conn.execute(text(f"INSERT INTO {history} (item_id) VALUES ('i-u1')"))
     engine.dispose()
-    assert set(recommendations["user_id"]) == {"u1", "u2"}
-    assert set(track["user_id"]) == {"u1", "u2"}
-    assert set(exposures["user_id"]) == {"u1", "u2"}
+    with pytest.raises(ValueError, match="is missing user_id"):
+        forget_user(track_db_output, "u1", fence=WriteFence())
+    for table in ("recommendations", "track", "exposures"):
+        assert set(_stored_user_ids(track_db_output, table)["user_id"]) == {"u1", "u2"}
 
 
-def test_forget_user_missing_sqlite_tables_are_zero(tmp_path) -> None:
-    output = IOSettings(kind="db", options={"database_url": f"sqlite+pysqlite:///{tmp_path / 'empty.db'}"})
-    result = forget_user(output, "u1", fence=WriteFence())
+def test_forget_user_missing_tables_are_zero(track_db_output) -> None:
+    result = forget_user(track_db_output, "u1", fence=WriteFence())
     assert result.recommendations == 0
     assert result.track == 0
     assert result.exposures == 0

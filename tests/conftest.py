@@ -112,6 +112,7 @@ _STORE_TABLES = (
     "experiment_state",
     "exposures",
     "model_artifact",
+    "recommendations",
     "popular",
     "latest",
     "neighbors",
