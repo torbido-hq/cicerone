@@ -336,17 +336,17 @@ class DatabaseOutputSink:
             _require_optional_recommendation_columns(self._engine, table, df)
             with self._engine.begin() as conn:
                 self._fence.ensure()
-                self._clear_applied_keys(conn, table)
                 self._replace_frame(conn, table, df)
+                # After the rows: creating a missing table commits what came before it on MySQL.
+                self._clear_applied_keys(conn, table)
+                self._fence.ensure()
 
     def _replace_frame(self, conn: Connection, table: str, df: pd.DataFrame) -> None:
         _clear_table_for_replace(conn, table)
         self._append_frame(conn, table, df)
-        self._fence.ensure()
 
     def _append_frame(self, conn: Connection, table: str, df: pd.DataFrame) -> None:
-        # Checks the fence before the write only; the caller checks again before committing.
-        self._fence.ensure()
+        # The caller checks the fence before its first statement and before committing.
         df.to_sql(table, conn, if_exists="append", index=False, method="multi", chunksize=1000)
 
     def replace_recommendations_for_users(
@@ -542,11 +542,9 @@ class DatabaseOutputSink:
                 self._append_frame(conn, table, df)
             if applied_keys:
                 # Same transaction as the rows: a replay after a crash finds the keys only if the rows landed.
-                self._fence.ensure()
                 self._record_applied_keys(conn, applied_keys)
             elif self._applied_events_table_exists(conn):
                 # Batches without durable keys still prune, so expired rows never pile up.
-                self._fence.ensure()
                 prune = conn.begin_nested()
                 try:
                     self._prune_applied_keys(conn, datetime.now(UTC))
@@ -591,12 +589,10 @@ class DatabaseOutputSink:
         with self.recommendations_write(), self._engine.begin() as conn:
             self._fence.ensure()
             artifacts.create(conn, checkfirst=True)
-            self._fence.ensure()
             conn.execute(artifacts.delete())
             self._insert_artifact(conn, artifacts, payload)
 
     def _insert_artifact(self, conn: Connection, artifacts: Table, payload: bytes) -> None:
-        self._fence.ensure()
         # Typed bind, unlike replace_rows_fenced: replace_model_artifact_if matches written_at as stored here.
         conn.execute(insert(artifacts).values(payload=payload, written_at=datetime.now(UTC)))
         self._fence.ensure()
@@ -624,6 +620,7 @@ class DatabaseOutputSink:
             if row is None or _artifact_fingerprint(row[0]) != expected_fingerprint:
                 return False
             written = row[0]
+            # FOR UPDATE can wait on another writer's row lock.
             self._fence.ensure()
             deleted = conn.execute(artifacts.delete().where(artifacts.c.written_at == written))
             if deleted.rowcount < 1:
@@ -669,3 +666,4 @@ class DatabaseOutputSink:
         with self.recommendations_write(), self._engine.begin() as conn:
             self._fence.ensure()
             self._replace_frame(conn, table, df)
+            self._fence.ensure()
