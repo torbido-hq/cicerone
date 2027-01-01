@@ -7,13 +7,13 @@ from dataclasses import replace
 
 import pandas as pd
 import pytest
-from support.events import dataset_updater, event_payload, output_updater
+from support.events import FakeOnline, dataset_updater, event_payload, output_updater
 from support.fakes import FakeSink
 
 from cicerone.blending import COLD_START_USER_ID
 from cicerone.config import IOSettings, make_settings
 from cicerone.events.normalize import events_to_dataframe, normalize_event
-from cicerone.events.online_result import OnlineRefreshResult, empty_online_rows
+from cicerone.events.online_result import empty_online_rows
 from cicerone.events.store import load_recommendations_for_users, load_recommendations_frame
 from cicerone.events.updater import IncrementalUpdater
 from cicerone.events.updater_merge import INCREMENTAL_SOURCE
@@ -807,25 +807,7 @@ def test_persist_online_skipped_when_write_busy(tmp_path, feature_config: Featur
         top_k=3,
     )
 
-    class _FakeOnline:
-        def __init__(self) -> None:
-            self.commits = 0
-            self.aborts = 0
-
-        def refresh(self, events):  # type: ignore[no-untyped-def]
-            del events
-            return OnlineRefreshResult(rows=empty_online_rows())
-
-        def invalidate(self) -> None:
-            return None
-
-        def commit(self) -> None:
-            self.commits += 1
-
-        def abort(self) -> None:
-            self.aborts += 1
-
-    online = _FakeOnline()
+    online = FakeOnline()
     busy = {"v": False}
     updater = IncrementalUpdater(
         sink=build_output_sink(settings.output),
@@ -858,25 +840,7 @@ def test_persist_online_rechecks_busy_after_writer_wait(tmp_path, feature_config
             busy["v"] = True
             return nullcontext()
 
-    class _FakeOnline:
-        def __init__(self) -> None:
-            self.commits = 0
-            self.aborts = 0
-
-        def refresh(self, events):  # type: ignore[no-untyped-def]
-            del events
-            return OnlineRefreshResult(rows=empty_online_rows())
-
-        def invalidate(self) -> None:
-            return None
-
-        def commit(self) -> None:
-            self.commits += 1
-
-        def abort(self) -> None:
-            self.aborts += 1
-
-    online = _FakeOnline()
+    online = FakeOnline()
     updater = IncrementalUpdater(
         sink=_Sink(),  # type: ignore[arg-type]
         output_settings=settings.output,
@@ -900,19 +864,9 @@ def test_persist_online_holds_dataset_writer_lock(tmp_path, feature_config: Feat
     sink = build_output_sink(settings.output)
     depths: list[int] = []
 
-    class _FakeOnline:
-        def refresh(self, events):  # type: ignore[no-untyped-def]
-            del events
-            return OnlineRefreshResult(rows=empty_online_rows())
-
-        def invalidate(self) -> None:
-            return None
-
+    class _FakeOnline(FakeOnline):
         def commit(self) -> None:
             depths.append(sink._recs_write_depth())
-
-        def abort(self) -> None:
-            return None
 
     updater = IncrementalUpdater(
         sink=sink,
@@ -926,37 +880,23 @@ def test_persist_online_holds_dataset_writer_lock(tmp_path, feature_config: Feat
 
 
 def test_persist_online_fences_without_dataset_lock(tmp_path, feature_config: FeatureConfig):
-    commits: list[int] = []
     owned = {"v": True}
 
-    class _FakeOnline:
-        def refresh(self, events):  # type: ignore[no-untyped-def]
-            del events
-            return OnlineRefreshResult(rows=empty_online_rows())
-
-        def invalidate(self) -> None:
-            return None
-
-        def commit(self) -> None:
-            commits.append(1)
-
-        def abort(self) -> None:
-            return None
-
+    online = FakeOnline()
     updater = IncrementalUpdater(
         sink=FakeSink(),  # type: ignore[arg-type]
         output_settings=IOSettings(kind="db", options={"database_url": "sqlite+pysqlite://"}),
         feature_config=feature_config,
         top_k=3,
         fence_check=lambda: owned["v"],
-        online=_FakeOnline(),
+        online=online,
     )
     updater.persist_online()
-    assert commits == [1]
+    assert online.commits == 1
     owned["v"] = False
     with pytest.raises(LockLostError):
         updater.persist_online()
-    assert commits == [1]
+    assert online.commits == 1
 
 
 def test_incremental_updater_empty_and_unknown_event_type(tmp_path, feature_config: FeatureConfig):
@@ -2102,15 +2042,14 @@ def test_incremental_updater_cold_start_user_event_skips_online_refresh(
 ) -> None:
     refreshed: list[list[str]] = []
 
-    class _FakeOnline:
+    class _FakeOnline(FakeOnline):
         def refresh(self, events):  # type: ignore[no-untyped-def]
             refreshed.append([event.user_id for event in events])
-            return OnlineRefreshResult(rows=empty_online_rows())
+            return super().refresh(events)
 
-        def invalidate(self) -> None:
-            return None
-
-    settings, _sink, updater = dataset_updater(tmp_path, feature_config, online=_FakeOnline())
+    settings, _sink, updater = dataset_updater(
+        tmp_path, feature_config, online=_FakeOnline(empty_online_rows())
+    )
     pd.DataFrame(
         [{"user_id": "u1", "item_id": "p1", "rank": 1, "score": 1.0, "source": "personalized"}]
     ).to_parquet(tmp_path / "out" / "recommendations.parquet", index=False)

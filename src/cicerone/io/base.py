@@ -5,11 +5,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
 
 import pandas as pd
-
-from cicerone.capability import CapabilityMeta
 
 
 def manifest_newer(manifest: Mapping[str, Any], started_at: str) -> bool:
@@ -104,6 +102,10 @@ class RecommendationReader(Protocol):
         """``__cold_start__`` rows, else a popular/latest heuristic for unknown users."""
         ...
 
+    def present_variant_names(self) -> tuple[str, ...] | None:
+        """Variants in the served recommendations, or ``None`` when unknown."""
+        ...
+
     def configure_item_filters(
         self,
         *,
@@ -114,18 +116,8 @@ class RecommendationReader(Protocol):
         ...
 
 
-@runtime_checkable
-class VariantSnapshotReader(Protocol, metaclass=CapabilityMeta):
-    def present_variant_names(self) -> tuple[str, ...] | None: ...
-
-
 class BaseRecommendationReader(ABC):
-    """Optional base with empty defaults for serve filter / cold-start hooks.
-
-    Custom readers can subclass this and only implement ``get_recommendations``
-    (and override the hooks they need) instead of satisfying every Protocol
-    method from scratch.
-    """
+    """Empty defaults for serve filter / cold-start hooks; readers override the ones they need."""
 
     def refresh(self) -> bool | None:
         return None

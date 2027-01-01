@@ -6,9 +6,11 @@ import threading
 from collections.abc import Sequence
 from typing import Any
 
+import pandas as pd
+
 from cicerone.config import IOSettings, make_settings
 from cicerone.events.base import NormalizedEvent
-from cicerone.events.online_result import OnlineRefreshResult
+from cicerone.events.online_result import OnlineRefreshResult, empty_online_rows
 from cicerone.events.updater import IncrementalUpdater
 from cicerone.events.webhook import WebhookEventSource
 from cicerone.events.worker import EventWorker
@@ -18,17 +20,27 @@ from support.waits import WAIT_SECONDS
 
 
 class FakeOnline:
-    """Online refresher whose every refresh returns ``rows`` for one user."""
+    """Online refresher that counts its calls; every refresh returns ``rows`` (none by default)."""
 
-    def __init__(self, rows: Any) -> None:
-        self._rows = rows
+    def __init__(self, rows: pd.DataFrame | None = None) -> None:
+        self._rows = empty_online_rows() if rows is None else rows
+        self.refreshes = 0
+        self.commits = 0
+        self.aborts = 0
 
     def refresh(self, events: Sequence[NormalizedEvent]) -> OnlineRefreshResult:
         del events
+        self.refreshes += 1
         return OnlineRefreshResult(rows=self._rows, users_refreshed=1, fit_partial_epochs=1)
 
     def invalidate(self) -> None:
         return None
+
+    def commit(self) -> None:
+        self.commits += 1
+
+    def abort(self) -> None:
+        self.aborts += 1
 
 
 class BeatingSource(WebhookEventSource):

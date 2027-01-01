@@ -6,12 +6,11 @@ import logging
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
 
 import pandas as pd
 
 from cicerone.blending import COLD_START_USER_ID
-from cicerone.capability import CapabilityMeta
 from cicerone.config import IOSettings
 from cicerone.errors import OPTIONAL_IO_ERRORS, PUBLISH_ERRORS, log_caught
 from cicerone.events.base import NormalizedEvent
@@ -63,14 +62,8 @@ class OnlineRefresher(Protocol):
 
     def invalidate(self) -> None: ...
 
-
-@runtime_checkable
-class CommittingOnlineRefresher(Protocol, metaclass=CapabilityMeta):
     def commit(self) -> None: ...
 
-
-@runtime_checkable
-class AbortingOnlineRefresher(Protocol, metaclass=CapabilityMeta):
     def abort(self) -> None: ...
 
 
@@ -473,15 +466,11 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
         return merged[recommendation_output_columns(merged)], replace_ids
 
     def _commit_online(self) -> None:
-        if self._online is None:
-            return
-        if isinstance(self._online, CommittingOnlineRefresher):
+        if self._online is not None:
             self._online.commit()
 
     def abort_online(self) -> None:
-        if self._online is None:
-            return
-        if isinstance(self._online, AbortingOnlineRefresher):
+        if self._online is not None:
             self._online.abort()
 
     def _refresh_online(self, events: Sequence[NormalizedEvent]) -> OnlineRefreshResult:
