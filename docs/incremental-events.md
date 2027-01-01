@@ -508,8 +508,9 @@ It may also define:
   redelivery. The worker then recognises repeats by their content, for events
   built with `generated_event_id=True`.
 
-Raise `EventSourceError` for a failure the worker should retry. An error it
-doesn't know stops the worker, while serve keeps running.
+Raise `EventSourceError` for a failure the worker should retry. Any other
+error stops the worker while serve keeps running, or stops serve if it happens
+during startup.
 
 Register it from your own entry point, before settings are loaded. The
 `cicerone` command does not import your code, so start serve from that entry
