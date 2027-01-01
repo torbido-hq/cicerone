@@ -9,7 +9,7 @@ import pandas as pd
 from rectools import Columns
 
 from cicerone.feature_config import BoostRule
-from cicerone.ids import items_id_column
+from cicerone.ids import require_items_id_column
 from cicerone.policy.eligibility import warn_missing_column
 from cicerone.ranking import keep_top_k, rerank_by_score
 from cicerone.reasons import BOOST_HITS_COLUMN, PRIORITY_BLOCK_COLUMN
@@ -82,7 +82,7 @@ def item_boost_details(
         product *= series
         rule_series.append((boost.name, series))
 
-    id_col = items_id_column(items)
+    id_col = require_items_id_column(items)
     ids = items[id_col].astype(str)
     factors = dict(zip(ids, product.astype(float), strict=True))
     if not record_hits:

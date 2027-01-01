@@ -53,7 +53,6 @@ def str_set(values: Iterable) -> set[str]:
 
 # ``item_true`` / availability string tokens only; avoid ``astype(bool)`` ("false" → True).
 ITEM_TRUE_STRINGS = frozenset({"1", "true", "True", "TRUE", "yes", "Yes", "YES"})
-ITEM_FALSE_STRINGS = frozenset({"0", "false", "False", "FALSE", "no", "No", "NO", ""})
 
 
 def coerce_item_true(value: object) -> bool:
@@ -62,14 +61,9 @@ def coerce_item_true(value: object) -> bool:
         return False
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if isinstance(value, (int, float)):
         return value != 0
-    token = str(value).strip()
-    if token in ITEM_TRUE_STRINGS:
-        return True
-    if token in ITEM_FALSE_STRINGS:
-        return False
-    return False
+    return str(value).strip() in ITEM_TRUE_STRINGS
 
 
 def item_true_mask(item_values: pd.Series) -> pd.Series:

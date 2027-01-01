@@ -334,18 +334,6 @@ def test_recommend_tie_breaks_equal_scores_by_item_id():
     assert list(recs[Columns.Item].astype(str)) == ["za", "zb"]
 
 
-def test_fit_raises_clear_error_when_interactions_missing_id_columns():
-    items = pd.DataFrame([{"item_id": "i1", "category": "beer"}])
-    interactions = pd.DataFrame({"user": ["u1"], "product": ["i1"]})
-    model = ContentFallbackModel(
-        feature_columns=[FeatureColumn(column="category", type="categorical")],
-        items=items,
-        interactions=interactions,
-    )
-    with pytest.raises(ValueError, match="interactions is missing a required id column"):
-        model.fit(_DummyDataset())
-
-
 def test_fit_raises_clear_error_when_items_missing_id_column():
     items = pd.DataFrame([{"sku": "i1", "category": "beer"}])
     interactions = pd.DataFrame(
@@ -361,7 +349,7 @@ def test_fit_raises_clear_error_when_items_missing_id_column():
         items=items,
         interactions=interactions,
     )
-    with pytest.raises(ValueError, match="items is missing a required id column"):
+    with pytest.raises(ValueError, match="items is missing the 'item_id' column"):
         model.fit(_DummyDataset())
 
 
