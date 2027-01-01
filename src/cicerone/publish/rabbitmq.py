@@ -11,8 +11,8 @@ import pandas as pd
 
 from cicerone.amqp_options import (
     RABBITMQ_IO_ERRORS,
+    amqp_parameters,
     amqp_timeout_seconds,
-    apply_amqp_timeouts,
     close_amqp_handles,
     optional_exchange,
     optional_routing_key,
@@ -67,7 +67,7 @@ class RabbitMQPublisher:
         connected = False
         try:
             connection = pika.BlockingConnection(
-                apply_amqp_timeouts(pika.URLParameters(self._amqp_url), self._timeout_seconds)
+                amqp_parameters(pika, self._amqp_url, self._timeout_seconds, prefix=_PREFIX)
             )
             channel = connection.channel()
             channel.confirm_delivery()

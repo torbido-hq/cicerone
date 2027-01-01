@@ -9,8 +9,8 @@ from typing import Any
 
 from cicerone.amqp_options import (
     RABBITMQ_IO_ERRORS,
+    amqp_parameters,
     amqp_timeout_seconds,
-    apply_amqp_timeouts,
     prefetch_count,
     require_amqp_url,
     require_queue,
@@ -312,7 +312,7 @@ class RabbitMQEventSource(QueuedEventSource):
         if io.failed:
             raise abandoned_error()
         connection = pika.BlockingConnection(
-            apply_amqp_timeouts(pika.URLParameters(self._amqp_url), self._timeout_seconds)
+            amqp_parameters(pika, self._amqp_url, self._timeout_seconds, prefix=_EVENTS_PREFIX)
         )
         channel = None
         opened = False
