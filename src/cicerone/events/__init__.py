@@ -26,6 +26,7 @@ __all__ = [
     "S3EventSource",
     "WebhookEventSource",
     "build_event_source",
+    "register_event_source",
     "registered_event_source_kinds",
 ]
 
@@ -37,6 +38,7 @@ _LAZY = {
     "S3EventSource": "cicerone.events.s3",
     "WebhookEventSource": "cicerone.events.webhook",
     "build_event_source": "cicerone.events.registry",
+    "register_event_source": "cicerone.events.registry",
     "registered_event_source_kinds": "cicerone.events.registry",
 }
 

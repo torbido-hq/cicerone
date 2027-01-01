@@ -51,6 +51,14 @@ _EVENT_SOURCES: dict[str, _EventSourceFactory] = {
 }
 
 
+def register_event_source(kind: str, factory: _EventSourceFactory) -> None:
+    """Register a built-in backend (tests / future kinds). Rejects duplicates."""
+    key = kind.lower()
+    if key in _EVENT_SOURCES:
+        raise ValueError(f"Event source kind already registered: {key!r}")
+    _EVENT_SOURCES[key] = factory
+
+
 def registered_event_source_kinds() -> tuple[str, ...]:
     return tuple(sorted(_EVENT_SOURCES))
 
