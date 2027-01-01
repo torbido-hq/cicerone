@@ -2,6 +2,7 @@
 title: The same customer keeps the same list
 description: Cicerone materializes a per-user top-K for each ranking recipe. Serve assigns each user to one of those lists. The assignment is sticky. The contents are not frozen.
 date: 2026-09-08
+lastUpdated: 2027-01-01
 excerpt: The job writes every user's list under each recipe. Serve hashes the customer onto one list. Sticky assignment is not a frozen top-K.
 authors:
   - nicholas
@@ -113,7 +114,7 @@ Tonight’s `job.run()` writes a new `blend` list. Alice is still `blend`. Rank 
 GET /recommendations/alice
 ```
 
-Bearer only if `[serve].auth_token` is set. `limit` / `k` and `category` apply **after** the assigned list is chosen. There is no `variant` query parameter. Assignment is serve’s job.
+Send `[serve].auth_token` as a Bearer token; serve does not start without one. `limit` / `k` and `category` apply **after** the assigned list is chosen. There is no `variant` query parameter. Assignment is serve’s job.
 
 The nightly `SELECT … ORDER BY rank` does not assign. Either call serve, or keep the homemade split and do not call it this experiment. If you later turn `[experiment]` off, leftover variant rows are filtered, not deleted (Reference).
 
@@ -194,6 +195,6 @@ The knobs and failure modes if you are wiring this up. The product page is [expe
 | `enabled = false`, rows remain | Filtered to `control` or `sorted(names)[0]`. |
 | Rename after a job | Hash slice unchanged. New name has no rows until the next job. |
 | Promote, then rename the winner | `promoted_variant` missing → hash again. |
-| Thompson extra | Needs `[track]` + `cicerone-recommender[bandits]`. Not 100% ship. |
+| Thompson extra | Needs `[track]` + `cicerone-recommender[bandits]`. Allocation is decided when the job runs, not per request. Ship still sends everyone to the champion. |
 
 </details>

@@ -2,6 +2,7 @@
 title: Silence keeps yesterday's list
 description: A .NET worker replaces each user's SQL Server rows from Cicerone's Kafka publish. A missing user is not a delete. An empty recommendations array is.
 date: 2026-09-25
+lastUpdated: 2027-01-01
 excerpt: The nightly job publishes one JSON message per user who still has rows. SQL Server keeps anyone the topic did not mention.
 authors:
   - nicholas
@@ -322,7 +323,7 @@ ORDER BY r.rank;
 
 No result means no message has ever been applied for that user, so run this same statement for `__cold_start__`. If the sentinel has no result, or its `item_id` is null, show nothing. Do not treat that as silence. A result whose `item_id` is null means an explicit clear was applied, so show nothing. That is not cold start, and it is not silence. Silence is not a separate result. It is those same rows, because the topic sent nothing later. Those rows are the last list this worker applied. If the topic has been silent about the user since then, that is yesterday's list, and it can be older than what Cicerone's own table holds.
 
-This page does not copy Serve. A clear stays empty. `GET /recommendations/{user_id}` substitutes `__cold_start__` when the user has no rows, and returns 404 if the sentinel is empty too.
+This page does not copy Serve. A clear stays empty. `GET /recommendations/{user_id}` substitutes `__cold_start__` when the user has no rows. If the sentinel has no rows either, Serve returns another customer's list with `fallback: true`, personalized rows included: the customer with the smallest `user_id` among those with a `popular_fallback` row, or failing that a `latest` row. It returns 404 only when nobody has either.
 
 ## After the write
 
@@ -345,7 +346,7 @@ Operator detail is in [incremental events](/incremental-events/).
 
 You share Cicerone's database. Join it. A nightly replace drops the user in the same write. This topic will not.
 
-The storefront can call `GET /recommendations/{user_id}`. That response is the current list, or `__cold_start__` when the user has no rows. If the sentinel is empty too, the status is 404. That fallback is Serve. The SQL page above stays empty after a clear. You do not keep a second copy, and you do not invent a delete rule.
+The storefront can call `GET /recommendations/{user_id}`. That response is the current list, or `__cold_start__` when the user has no rows. If the sentinel is empty too, it is another customer's list, as described above. That fallback is Serve. The SQL page above stays empty after a clear. You do not keep a second copy, and you do not invent a delete rule.
 
 You turned `[experiment]` on. Assignment is a hash in serve. This JSON is every variant row that write contained.
 
