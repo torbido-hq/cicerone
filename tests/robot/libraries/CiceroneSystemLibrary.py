@@ -21,7 +21,7 @@ import pandas as pd
 from fastapi.testclient import TestClient
 from robot.api import SkipExecution
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from support.artifact import recommend_from_loaded
 from support.dates import RECENT_DAY
 from support.postgres_defaults import resolve_test_database_url
@@ -100,6 +100,7 @@ class CiceroneSystemLibrary:
         self.database_url: str | None = None
         self._database_url_resolved = False
         self.engine: Engine | None = None
+        self._suite_lock: Connection | None = None
         self.config_path: Path | None = None
         self.input_path: Path | None = None
         self.output_path: Path | None = None
@@ -119,19 +120,27 @@ class CiceroneSystemLibrary:
         return self.database_url
 
     def _seed_fresh_postgres(self) -> None:
-        if not self._resolve_database_url():
+        database_url = self._resolve_database_url()
+        if not database_url:
             raise SkipExecution(SKIP_NO_TEST_DB)
-        self.reset_postgres_schema()
+        self.engine = create_engine(database_url, pool_pre_ping=True)
+        # Another Robot run may share this database: wait for its suite, then hold it until teardown.
+        self._suite_lock = self.engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        self._suite_lock.execute(text("SELECT pg_advisory_lock(hashtext('cicerone-robot-suite'))"))
+        reset_schema(self.engine)
         self.events, self.users, self.items = sample_system_catalog()
         seed_catalog(self.engine, self.events, self.users, self.items)
 
     def reset_postgres_schema(self) -> None:
-        if self.engine is None:
-            database_url = self._resolve_database_url()
-            if not database_url:
-                return
-            self.engine = create_engine(database_url, pool_pre_ping=True)
-        reset_schema(self.engine)
+        """Suite teardown: drop the tables and let another run use the database."""
+        if self._suite_lock is None:
+            return
+        try:
+            reset_schema(self.engine)
+        finally:
+            self._suite_lock.close()
+            # A pooled connection would keep the lock.
+            self.engine.dispose()
 
     # -- setup -----------------------------------------------------------
     def set_up_postgres_system(self, events_webhook: bool = False) -> None:
