@@ -12,7 +12,7 @@ import pandas as pd
 
 from cicerone.blending import COLD_START_USER_ID
 from cicerone.config import IOSettings
-from cicerone.errors import OPTIONAL_IO_ERRORS, PUBLISH_ERRORS, log_caught
+from cicerone.errors import PUBLISH_ERRORS, log_caught
 from cicerone.events.base import NormalizedEvent
 from cicerone.events.normalize import event_fingerprint, events_to_dataframe
 from cicerone.events.online_result import OnlineRefreshResult, empty_online_rows
@@ -25,13 +25,12 @@ from cicerone.events.updater_merge import (
 )
 from cicerone.events.updater_policy import incremental_allowlists, incremental_needs_users_frame
 from cicerone.events.updater_ranking import UpdaterRanking
-from cicerone.failure_cleanup import cleanup_after_failure
 from cicerone.feature_config import FeatureConfig
 from cicerone.io.applied_events import replay_key
 from cicerone.io.base import OutputSink
 from cicerone.io.recommendation_reader_common import group_by_user
 from cicerone.io.recommendation_schema import SOURCE_COLUMN, USER_COLUMN, recommendation_output_columns
-from cicerone.locks import LockLostError, WriteFence, WriterLockBusyError
+from cicerone.locks import WriteFence
 from cicerone.publish.base import (
     RecommendationPublisher,
     publish_recommendations,
@@ -46,12 +45,6 @@ logger = logging.getLogger(__name__)
 
 # After the incremental write, raising would nack the applied flush and re-apply it on redelivery.
 _SIDECAR_PUBLISH_ERRORS: tuple[type[BaseException], ...] = (*PUBLISH_ERRORS, TypeError)
-_ONLINE_REFRESH_ERRORS: tuple[type[BaseException], ...] = (
-    *OPTIONAL_IO_ERRORS,
-    *PUBLISH_ERRORS,
-)
-
-_ABORT_FAILED = "Online fit abort after a refresh error failed"
 
 # Bound in-process per-user frames for long-lived serve workers.
 DEFAULT_USER_CACHE_MAX_SIZE = 2048
@@ -159,17 +152,21 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
         return self._busy_check is not None and self._busy_check()
 
     def persist_online(self) -> None:
-        if self._write_busy_check is not None and self._write_busy_check():
-            logger.info("Skipping online persist: full retrain in progress")
-            self.abort_online()
+        # Checked first to avoid waiting for the lock, then again once it is held.
+        if self._abort_if_retraining():
             return
         with self._sink.recommendations_write():
-            if self._write_busy_check is not None and self._write_busy_check():
-                logger.info("Skipping online persist: full retrain in progress")
-                self.abort_online()
+            if self._abort_if_retraining():
                 return
             self._fence.ensure()
             self._commit_online()
+
+    def _abort_if_retraining(self) -> bool:
+        if self._write_busy_check is None or not self._write_busy_check():
+            return False
+        logger.info("Skipping online persist: full retrain in progress")
+        self.abort_online()
+        return True
 
     def apply(self, events: Sequence[NormalizedEvent], *, persist_online: bool = True) -> int:
         self._last_apply_written = False
@@ -478,20 +475,8 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
             return OnlineRefreshResult(rows=empty_online_rows())
         try:
             return self._online.refresh(events)
-        except LockLostError as exc:
-            logger.error("%s; aborting pending online fit", exc)
-            cleanup_after_failure(self.abort_online, _ABORT_FAILED, logger)
-            raise
-        except WriterLockBusyError as exc:
-            logger.info("%s; aborting pending online fit", exc)
-            cleanup_after_failure(self.abort_online, _ABORT_FAILED, logger)
-            raise
-        except _ONLINE_REFRESH_ERRORS:
-            logger.exception("Online collaborative refresh failed; aborting pending fit")
-            cleanup_after_failure(self.abort_online, _ABORT_FAILED, logger)
-            raise
         except Exception:
-            cleanup_after_failure(self.abort_online, _ABORT_FAILED, logger)
+            self.abort_online()
             raise
 
     def _online_rows_by_user(self, result: OnlineRefreshResult) -> dict[str, pd.DataFrame]:

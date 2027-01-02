@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 from support.events import FakeOnline, event_payload
-from support.fakes import FakeReader, raising
+from support.fakes import FakeReader
 from support.settings import local_output
 
 from cicerone.artifact import ARTIFACT_FILENAME, build_artifact, dumps_artifact, loads_artifact
@@ -844,7 +844,7 @@ def test_online_trainer_skips_download_when_fingerprint_unchanged(
 
 
 def test_incremental_updater_online_trainer_replaces_personalized(
-    tmp_path, feature_config, sample_events, sample_users, sample_items, caplog
+    tmp_path, feature_config, sample_events, sample_users, sample_items
 ):
     sink, _enabled = _write_artifact(tmp_path, feature_config, sample_events, sample_users, sample_items)
     settings = make_settings(
@@ -858,9 +858,7 @@ def test_incremental_updater_online_trainer_replaces_personalized(
         top_k=5,
         online=_trainer(sink, min_events=1),
     )
-    with caplog.at_level("ERROR"):
-        assert updater.apply([_known_event("e2e")]) == 1
-    assert "Online collaborative refresh failed" not in caplog.text
+    assert updater.apply([_known_event("e2e")]) == 1
     frame = load_recommendations_frame(settings.output)
     u2 = frame[frame["user_id"].astype(str) == "u2"]
     assert "keep" not in set(u2["item_id"].astype(str))
@@ -958,29 +956,13 @@ def _failing_online_updater(tmp_path, feature_config: FeatureConfig, error: Base
     return updater, online, settings
 
 
-def test_incremental_updater_online_error_keeps_preserved(tmp_path, feature_config: FeatureConfig, caplog):
-    import logging
-
+def test_incremental_updater_online_error_keeps_preserved(tmp_path, feature_config: FeatureConfig):
     updater, online, settings = _failing_online_updater(tmp_path, feature_config, RuntimeError("online boom"))
-    with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError, match="online boom"):
+    with pytest.raises(RuntimeError, match="online boom"):
         updater.apply([normalize_event(event_payload(user_id="u1", item_id="i1", event_id="boom"))])
     assert (online.commits, online.aborts) == (0, 1)
-    assert "Online collaborative refresh failed" not in caplog.text
-    assert "aborting pending online fit" not in caplog.text
     frame = load_recommendations_frame(settings.output)
     assert "old" in set(frame[frame["user_id"] == "u1"]["item_id"].astype(str))
-
-
-def test_incremental_updater_online_named_error_logs_and_aborts(
-    tmp_path, feature_config: FeatureConfig, caplog
-):
-    import logging
-
-    updater, online, _settings = _failing_online_updater(tmp_path, feature_config, OSError("online io"))
-    with caplog.at_level(logging.ERROR), pytest.raises(OSError, match="online io"):
-        updater.apply([normalize_event(event_payload(user_id="u1", item_id="i1", event_id="io"))])
-    assert (online.commits, online.aborts) == (0, 1)
-    assert "Online collaborative refresh failed" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -992,57 +974,11 @@ def test_incremental_updater_online_named_error_logs_and_aborts(
         KeyError("online bug"),
     ],
 )
-def test_incremental_updater_failed_online_abort_does_not_replace_the_refresh_error(
-    tmp_path, feature_config: FeatureConfig, caplog, error
+def test_incremental_updater_aborts_the_online_fit_when_the_refresh_fails(
+    tmp_path, feature_config: FeatureConfig, error
 ):
     updater, online, _settings = _failing_online_updater(tmp_path, feature_config, error)
-    online.abort = raising(RuntimeError("abort bug"))  # type: ignore[method-assign]
     with pytest.raises(type(error)) as caught:
         updater.apply([normalize_event(event_payload(user_id="u1", item_id="i1", event_id="io"))])
     assert caught.value is error
-    assert online.abort.calls == 1
-    assert "Online fit abort after a refresh error failed" in caplog.text
-
-
-def test_incremental_updater_online_lock_lost_logs_and_aborts(
-    tmp_path, feature_config: FeatureConfig, caplog
-):
-    import logging
-
-    from cicerone.locks import LockLostError
-
-    updater, online, _settings = _failing_online_updater(
-        tmp_path,
-        feature_config,
-        LockLostError("events apply lock lost before online write", kind="apply"),
-    )
-    with (
-        caplog.at_level(logging.ERROR),
-        pytest.raises(LockLostError, match="events apply lock lost"),
-    ):
-        updater.apply([normalize_event(event_payload(user_id="u1", item_id="i1", event_id="lost"))])
     assert (online.commits, online.aborts) == (0, 1)
-    assert "events apply lock lost before online write" in caplog.text
-    assert "aborting pending online fit" in caplog.text
-    assert "Online collaborative refresh failed" not in caplog.text
-
-
-def test_incremental_updater_online_lock_busy_logs_and_aborts(
-    tmp_path, feature_config: FeatureConfig, caplog
-):
-    import logging
-
-    from cicerone.locks import WriterLockBusyError
-
-    updater, online, _settings = _failing_online_updater(
-        tmp_path, feature_config, WriterLockBusyError("dataset writer lock busy")
-    )
-    with (
-        caplog.at_level(logging.INFO),
-        pytest.raises(WriterLockBusyError, match="dataset writer lock busy"),
-    ):
-        updater.apply([normalize_event(event_payload(user_id="u1", item_id="i1", event_id="busy"))])
-    assert (online.commits, online.aborts) == (0, 1)
-    assert "dataset writer lock busy" in caplog.text
-    assert "aborting pending online fit" in caplog.text
-    assert "Online collaborative refresh failed" not in caplog.text

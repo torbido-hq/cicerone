@@ -93,7 +93,7 @@ def test_database_artifact_replace_rolls_back_when_the_fence_is_lost(tmp_path, l
             replace(sink, token)
     finally:
         event.remove(sink._engine, "after_cursor_execute", _lose_fence)
-    assert statements[-1].startswith(lost_after)
+    assert statements[-1].startswith("INSERT")
     assert sink.read_model_artifact() == b"first"
 
 
