@@ -50,11 +50,6 @@ class _NormalizedFeatures:
     categorical: list[str] | None
 
 
-def id_text(ids: pd.Series) -> pd.Series:
-    """Non-null ids as text; whole floats lose the ``.0`` a null elsewhere in an integer column adds."""
-    return ids.dropna().convert_dtypes().astype(str)
-
-
 def _normalize_feature_df(df: pd.DataFrame | None) -> _NormalizedFeatures:
     """Collapse empty/missing frames to None; otherwise read categorical names.
 
@@ -134,8 +129,6 @@ def build_interactions(events: pd.DataFrame, config: FeatureConfig, half_life_da
             dropped,
         )
 
-    aggregated["user_id"] = id_text(aggregated["user_id"])
-    aggregated["item_id"] = id_text(aggregated["item_id"])
     aggregated = aggregated.rename(columns={"user_id": Columns.User, "item_id": Columns.Item})
     aggregated[Columns.Weight] = aggregated.pop("weight")
     aggregated[Columns.Datetime] = aggregated.pop("datetime")
@@ -162,7 +155,6 @@ def _explode_features(
         if feature.type == "list":
             part = part.explode("value")
         part = part.dropna(subset=["value"])
-        part[rectools_id_column] = id_text(part[rectools_id_column])
         part["feature"] = feature.column
         frames.append(part[[rectools_id_column, "feature", "value"]])
     if not frames:

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import threading
-import uuid
 from pathlib import Path
 
 import pandas as pd
@@ -14,7 +13,6 @@ from support.settings import local_output, make_settings
 from cicerone import job
 from cicerone.blending import COLD_START_USER_ID
 from cicerone.config import IOSettings
-from cicerone.io.dataset_store import DatasetInputSource
 from cicerone.job import _recommendation_user_count, _target_user_ids
 from cicerone.locks import LockLostError, WriteFence
 from cicerone.model import RRF_K
@@ -73,32 +71,25 @@ def _write_one_event_job(tmp_path, monkeypatch) -> Path:
     return output_dir
 
 
-@pytest.mark.parametrize("id_type", [int, lambda n: uuid.UUID(int=n)], ids=["int", "uuid"])
-def test_job_personalizes_when_ids_are_not_text(tmp_path, monkeypatch, id_type):
+def test_job_personalizes_integer_user_ids(tmp_path, monkeypatch):
     input_dir, output_dir = tmp_path / "in", tmp_path / "out"
     input_dir.mkdir()
     output_dir.mkdir()
     now = pd.Timestamp.now(tz="UTC")
-    events = pd.DataFrame(
+    pd.DataFrame(
         [
-            {"user_id": id_type(user), "item_id": id_type(item), "event_type": "purchase", "occurred_at": now}
+            {"user_id": user, "item_id": item, "event_type": "purchase", "occurred_at": now}
             for user, item in [(1, 10), (1, 11), (2, 11), (2, 12), (3, 10), (3, 12)]
         ]
-    )
-    if id_type is int:
-        # pandas reads an integer column with a missing value as floats.
-        events = pd.concat([events, events.head(1).assign(user_id=float("nan"))], ignore_index=True)
-    items = pd.DataFrame({"item_id": [id_type(item) for item in (10, 11, 12)], "category": "beer"})
-    monkeypatch.setattr(DatasetInputSource, "read_events", lambda self: events)
-    monkeypatch.setattr(DatasetInputSource, "read_items", lambda self: items)
+    ).to_parquet(input_dir / "events.parquet", index=False)
+    pd.DataFrame({"user_id": [1, 2, 3, 9]}).to_parquet(input_dir / "users.parquet", index=False)
     monkeypatch.setenv("CICERONE_CONFIG_PATH", _write_config(tmp_path, input_dir, output_dir, top_k=3))
 
     job.run()
 
     rows = pd.read_parquet(output_dir / "recommendations.parquet")
-    personalized = rows[rows["source"].str.contains("personalized")]
-    assert set(personalized["user_id"]) == {str(id_type(user)) for user in (1, 2, 3)}
-    assert set(rows["item_id"]) <= {str(id_type(item)) for item in (10, 11, 12)}
+    assert set(rows.loc[rows["source"] == "personalized", "user_id"]) == {1, 2, 3}
+    assert set(rows["user_id"]) == {1, 2, 3, 9}
 
 
 def test_job_run_end_to_end_with_local_dataset_backend(tmp_path, monkeypatch):

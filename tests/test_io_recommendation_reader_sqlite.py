@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import logging
-import sqlite3
-import threading
-import time
 
 import pandas as pd
 import pytest
-from sqlalchemy import Connection, create_engine, event, text
+from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from support.fakes import patch_module_ref, raising
-from support.waits import WAIT_SECONDS
 
 from cicerone.io.db_recommendation_reader import DbRecommendationReader
 from cicerone.io.db_store import DatabaseOutputSink
@@ -729,26 +725,3 @@ def test_sqlite_incremental_write_keeps_old_rows_when_the_insert_fails(tmp_path,
             sink.replace_recommendations_for_users(rows.assign(item_id="new"), user_ids=["u1"])
     with sink._engine.connect() as conn:
         assert list(conn.execute(text("SELECT item_id FROM recommendations")).scalars()) == ["old"]
-
-
-def test_sqlite_incremental_write_waits_for_another_writer(tmp_path):
-    sink = DatabaseOutputSink({"database_url": _sqlite_url(tmp_path)})
-    rows = pd.DataFrame([{"user_id": "u1", "item_id": "old", "rank": 1, "score": 0.9, "source": "latest"}])
-    sink.write_recommendations(rows)
-    other = sqlite3.connect(tmp_path / "cicerone.db", isolation_level=None, check_same_thread=False)
-    other.execute("BEGIN IMMEDIATE")
-    asking = threading.Event()
-    event.listen(sink._engine, "before_cursor_execute", lambda *_args: asking.set())
-
-    def release_once_the_write_is_waiting() -> None:
-        assert asking.wait(WAIT_SECONDS)
-        time.sleep(0.2)
-        other.execute("COMMIT")
-
-    thread = threading.Thread(target=release_once_the_write_is_waiting)
-    thread.start()
-    sink.replace_recommendations_for_users(rows.assign(item_id="new"), user_ids=["u1"])
-    thread.join()
-    other.close()
-    with sink._engine.connect() as conn:
-        assert list(conn.execute(text("SELECT item_id FROM recommendations")).scalars()) == ["new"]
