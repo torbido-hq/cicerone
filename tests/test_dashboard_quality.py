@@ -1255,7 +1255,7 @@ def test_rank_curve_ignores_sparse_ranks():
     from cicerone.dashboard_quality import _rank_curve_inverted
 
     track_eval = TrackEvalReport(
-        _slice_metrics(105, 24), by_rank={"1": _slice_metrics(100, 20), "2": _slice_metrics(5, 4)}
+        _slice_metrics(105, 24), by_rank={1: _slice_metrics(100, 20), 2: _slice_metrics(5, 4)}
     )
     assert _rank_curve_inverted(track_eval, 100) is False
     assert _rank_curve_inverted(track_eval, 1) is True
@@ -1264,8 +1264,18 @@ def test_rank_curve_ignores_sparse_ranks():
 def test_rank_curve_orders_ranks_as_numbers():
     from cicerone.dashboard_quality import _rank_curve_inverted
 
-    by_rank = {"10": _slice_metrics(100, 5), "1": _slice_metrics(100, 20), "2": _slice_metrics(100, 10)}
+    by_rank = {10: _slice_metrics(100, 5), 1: _slice_metrics(100, 20), 2: _slice_metrics(100, 10)}
     assert _rank_curve_inverted(TrackEvalReport(_slice_metrics(300, 35), by_rank=by_rank), 100) is False
+
+
+def test_quality_page_lists_ranks_in_number_order(tmp_path):
+    settings = _settings(tmp_path, track={"enabled": True}, eval={"enabled": True})
+    by_rank = {"1": _slice(100, 20), "10": _slice(100, 5), "2": _slice(100, 10)}
+    TrackStore(settings.output).write_eval({"track_eval": {"overall": _slice(300, 35), "by_rank": by_rank}})
+    page = TestClient(create_app(settings, _manifest([]), dashboard_users("alice", "s3cret"))).get(
+        "/dashboard/quality", auth=("alice", "s3cret")
+    )
+    assert re.findall(r'<th scope="row"[^>]*>(\d+)</th>', page.text) == ["1", "2", "10"]
 
 
 def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):

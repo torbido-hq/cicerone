@@ -242,14 +242,8 @@ def _distinct_priors_by_group(attributed: pd.DataFrame) -> pd.Series:
     return attributed.groupby([_DIMENSION, _DIMENSION_VALUE], dropna=True)[_PRIOR_EVENT_KEY].nunique()
 
 
-def _dimension_value_key(dimension: str, value: Any) -> str:
-    if dimension == RANK_COLUMN:
-        number = pd.to_numeric(value, errors="coerce")
-        if pd.notna(number):
-            as_float = float(number)
-            if as_float.is_integer():
-                return str(int(as_float))
-    return str(value)
+def _dimension_value_key(dimension: str, value: Any) -> int | str:
+    return int(float(value)) if dimension == RANK_COLUMN else str(value)
 
 
 def metrics_by_impression_dimensions(

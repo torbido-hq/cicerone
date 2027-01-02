@@ -126,8 +126,8 @@ def test_evaluate_tracking_ctr_and_conversion_window() -> None:
     assert report.overall.ctr == pytest.approx(0.5)
     assert report.overall.n_conversions_click == 1
     assert report.overall.n_conversions_view == 1
-    assert "1" in report.by_rank
-    assert report.by_rank["1"].ctr == pytest.approx(1.0)
+    assert 1 in report.by_rank
+    assert report.by_rank[1].ctr == pytest.approx(1.0)
     assert report.by_source["personalized"].n_impressions == 1
     late = evaluate_tracking(
         track_rows=impressions_clicks,
@@ -181,14 +181,14 @@ def test_evaluate_tracking_slices_by_impression_event_id() -> None:
     report = evaluate_tracking(track_rows=rows, conversions=conversions, window_hours=24.0)
     assert report.overall.n_impressions == 2
     assert report.overall.n_clicks == 1
-    assert report.by_rank["1"].n_clicks == 0
-    assert report.by_rank["5"].n_clicks == 1
+    assert report.by_rank[1].n_clicks == 0
+    assert report.by_rank[5].n_clicks == 1
     assert report.by_source["personalized"].n_clicks == 0
     assert report.by_source["popular_fallback"].n_clicks == 1
     assert report.by_variant["control"].n_clicks == 0
     assert report.by_variant["treatment"].n_clicks == 1
-    assert report.by_rank["5"].n_conversions_click == 1
-    assert report.by_rank["1"].n_conversions_click == 0
+    assert report.by_rank[5].n_conversions_click == 1
+    assert report.by_rank[1].n_conversions_click == 0
     assert report.overall.n_conversions_click == 1
     assert report.overall.cvr_click == pytest.approx(0.5)
 
@@ -1620,9 +1620,9 @@ def test_evaluate_tracking_overall_excludes_unattributed_click_and_conversion() 
     assert report.overall.n_clicks == 1
     assert report.overall.n_conversions_click == 1
     assert report.overall.n_conversions_view == 1
-    assert report.by_rank["1"].n_clicks == 0
-    assert report.by_rank["5"].n_clicks == 1
-    assert report.by_rank["5"].n_conversions_click == 1
+    assert report.by_rank[1].n_clicks == 0
+    assert report.by_rank[5].n_clicks == 1
+    assert report.by_rank[5].n_conversions_click == 1
 
 
 def test_annotate_source_unmatched_generated_at_does_not_take_later_snap() -> None:

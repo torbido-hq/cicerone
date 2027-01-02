@@ -265,9 +265,7 @@ def _rank_curve_inverted(track_eval: TrackEvalReport | None, min_impressions: in
     if track_eval is None:
         return False
     floor = min_impressions if min_impressions > 0 else 100
-    points = sorted(
-        (int(rank), row.ctr) for rank, row in track_eval.by_rank.items() if row.n_impressions >= floor
-    )
+    points = sorted((rank, row.ctr) for rank, row in track_eval.by_rank.items() if row.n_impressions >= floor)
     return any(left[1] < right[1] for left, right in pairwise(points))
 
 
