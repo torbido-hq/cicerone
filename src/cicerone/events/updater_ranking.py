@@ -20,7 +20,7 @@ class UpdaterRanking:
         if self._feature_config is None:
             return pd.to_numeric(batch["quantity"], errors="coerce").fillna(0.0)
         return event_row_weights(
-            batch["event_type"].astype(str),
+            batch["event_type"],
             batch["quantity"],
             event_weights=self._feature_config.event_weights,
             quantity_scaled_events=self._feature_config.quantity_scaled_events,
@@ -46,7 +46,7 @@ class UpdaterRanking:
         scored = self._signal_rows(batch, weights)
         if scored.empty:
             return empty
-        summed = scored.groupby(scored["item_id"].astype(str), sort=False)["_signal_weight"].sum()
+        summed = scored.groupby(ITEM_COLUMN, sort=False)["_signal_weight"].sum()
         summed = summed.loc[summed > 0]
         if summed.empty:
             return empty
@@ -68,8 +68,6 @@ class UpdaterRanking:
         frame = self._signal_rows(batch, weights)
         if frame.empty:
             return pd.DataFrame(columns=[ITEM_COLUMN, SCORE_COLUMN, SOURCE_COLUMN])
-        frame = frame.copy()
-        frame[ITEM_COLUMN] = frame[ITEM_COLUMN].astype(str)
         latest = (
             frame.sort_values("occurred_at", ascending=False, kind="mergesort")
             .drop_duplicates(subset=[ITEM_COLUMN], keep="first")
@@ -78,7 +76,7 @@ class UpdaterRanking:
         rows = []
         for rank, row in enumerate(latest.itertuples(index=False), start=1):
             item = {
-                ITEM_COLUMN: str(row.item_id),
+                ITEM_COLUMN: row.item_id,
                 SCORE_COLUMN: float(self._top_k - rank + 1),
                 SOURCE_COLUMN: LATEST_SOURCE,
             }

@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pandas as pd
 import pytest
+from sqlalchemy import create_engine
 from support.events import FakeOnline, dataset_updater, event_payload, output_updater
 from support.fakes import FakeSink
 
@@ -165,6 +166,23 @@ def test_incremental_updater_later_flush_drops_earlier_boost_rows(tmp_path, feat
     frame = load_recommendations_frame(settings.output)
     u1 = frame[frame["user_id"] == "u1"].sort_values("rank")
     assert u1["item_id"].astype(str).tolist() == ["n4", *(f"p{i}" for i in range(1, 8))]
+
+
+def test_incremental_updater_matches_ids_stored_in_integer_columns(tmp_path, feature_config: FeatureConfig):
+    rows = [
+        {"user_id": user, "item_id": item, "rank": rank, "score": 9.0 - rank, "source": "personalized"}
+        for user in (1, 2)
+        for rank, item in enumerate((10, 11, 12), start=1)
+    ]
+    output = IOSettings(kind="db", options={"database_url": f"sqlite+pysqlite:///{tmp_path / 'r.db'}"})
+    with create_engine(output.options["database_url"]).begin() as conn:
+        pd.DataFrame(rows).to_sql(DEFAULT_RECOMMENDATIONS_TABLE, conn, index=False)
+
+    output_updater(output, feature_config).apply([normalize_event(event_payload(user_id=1, item_id=12))])
+
+    stored = load_recommendations_frame(output).sort_values("rank")
+    lists = {user: list(group["item_id"]) for user, group in stored.groupby("user_id")}
+    assert lists == {1: [12, 10, 11], 2: [10, 11, 12]}
 
 
 def test_incremental_updater_preserves_compound_sources(tmp_path, feature_config: FeatureConfig):

@@ -172,29 +172,28 @@ class RabbitMQEventSource(QueuedEventSource):
             resolved: list[tuple[str, int]] = []
             local_only: list[str] = []
             for event_id in event_ids:
-                eid = str(event_id)
-                tag = self._delivery_tags.get(eid)
+                tag = self._delivery_tags.get(event_id)
                 if tag is not None:
-                    resolved.append((eid, tag))
-                elif eid in self._in_flight or eid in self._pending_ids:
-                    local_only.append(eid)
-            for eid in local_only:
-                self._forget_event(eid)
-                confirmed.append(eid)
+                    resolved.append((event_id, tag))
+                elif event_id in self._in_flight or event_id in self._pending_ids:
+                    local_only.append(event_id)
+            for event_id in local_only:
+                self._forget_event(event_id)
+                confirmed.append(event_id)
         if not resolved:
             return tuple(confirmed)
 
-        for eid, tag in resolved:
+        for event_id, tag in resolved:
             if not self._owns_io(io):
                 return tuple(confirmed)
             io.submit(partial(self._basic_ack, io, tag))
             with self._lock:
-                if self._io is not io or self._delivery_tags.get(eid) != tag:
+                if self._io is not io or self._delivery_tags.get(event_id) != tag:
                     continue
-                self._delivery_tags.pop(eid, None)
+                self._delivery_tags.pop(event_id, None)
                 self._held_tags.discard(tag)
-                self._forget_event(eid)
-                confirmed.append(eid)
+                self._forget_event(event_id)
+                confirmed.append(event_id)
         return tuple(confirmed)
 
     def _forget_event(self, eid: str) -> None:

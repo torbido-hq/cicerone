@@ -16,7 +16,7 @@ NUMBER_PARSE_ERRORS = (TypeError, ValueError, OverflowError)
 
 def require_nonempty_str(options: dict[str, Any], key: str, *, prefix: str) -> str:
     value = options.get(key)
-    if value in (None, "") or (isinstance(value, str) and not str(value).strip()):
+    if value is None or not str(value).strip():
         raise ConfigError(f"{prefix}.{key} is required")
     return str(value).strip()
 
