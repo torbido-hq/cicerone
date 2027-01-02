@@ -22,7 +22,7 @@ from sklearn.feature_extraction import DictVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from cicerone.feature_config import FeatureColumn
-from cicerone.ids import interactions_item_column, items_id_column, user_item_history
+from cicerone.ids import require_items_id_column, user_item_history
 from cicerone.values import is_missing as _is_missing
 
 logger = logging.getLogger(__name__)
@@ -178,11 +178,10 @@ class ContentFallbackModel:
             self._release_fit_frames()
             return self
 
-        id_col = items_id_column(self.items)
+        id_col = require_items_id_column(self.items)
         interacted = set()
         if self.interactions is not None and not self.interactions.empty:
-            item_col = interactions_item_column(self.interactions)
-            interacted = {str(item_id) for item_id in self.interactions[item_col].tolist()}
+            interacted = {str(item_id) for item_id in self.interactions[Columns.Item].tolist()}
 
         feature_names = []
         for spec in self.feature_columns:

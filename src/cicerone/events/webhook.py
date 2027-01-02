@@ -97,10 +97,9 @@ class WebhookEventSource(EventSource):
         confirmed: list[str] = []
         with self._lock:
             for event_id in event_ids:
-                eid = str(event_id)
-                if eid in self._in_flight:
-                    self._in_flight.pop(eid, None)
-                    confirmed.append(eid)
+                if event_id in self._in_flight:
+                    self._in_flight.pop(event_id, None)
+                    confirmed.append(event_id)
         return tuple(confirmed)
 
     def close(self) -> None:

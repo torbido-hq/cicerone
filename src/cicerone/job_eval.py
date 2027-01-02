@@ -71,7 +71,7 @@ def replay_assignments(
 ) -> dict[str, str] | None:
     if recs.empty or VARIANT_COLUMN not in recs.columns:
         return None
-    names = {str(value) for value in recs[VARIANT_COLUMN].dropna().astype(str) if str(value)}
+    names = {name for name in recs[VARIANT_COLUMN].dropna().astype(str) if name}
     if len(names) <= 1:
         return None
     assigned: dict[str, str] = {}
@@ -92,8 +92,7 @@ def replay_assignments(
     if settings.experiment.enabled:
         overlay = ExperimentStore(settings.output).assignment_overlay(settings.experiment.id)
         snapshot = tuple(sorted(names))
-        for raw_user in recs[USER_COLUMN].astype(str).unique():
-            user_id = str(raw_user)
+        for user_id in recs[USER_COLUMN].astype(str).unique():
             if user_id in assigned or user_id == COLD_START_USER_ID:
                 continue
             _experiment_id, assigned_variant = assign_user(settings, user_id, overlay, lambda: snapshot)
@@ -103,7 +102,7 @@ def replay_assignments(
         pick = pick_fallback_variant(list(names))
         if pick:
             for user_id in recs[USER_COLUMN].astype(str).unique():
-                assigned.setdefault(str(user_id), pick)
+                assigned.setdefault(user_id, pick)
     return assigned or None
 
 

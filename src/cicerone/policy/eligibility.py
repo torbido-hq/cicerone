@@ -20,7 +20,7 @@ from collections.abc import Hashable, Iterable, Sequence
 import pandas as pd
 
 from cicerone.feature_config import EligibilityRule, FeatureConfig
-from cicerone.ids import items_id_column
+from cicerone.ids import require_items_id_column
 from cicerone.values import MISSING as _MISSING
 from cicerone.values import as_list as _as_list
 from cicerone.values import is_missing as _is_missing
@@ -205,7 +205,7 @@ def allowed_items_for_cohort(
     lookup = users_by_id if users_by_id is not None else index_users_by_id(users)
     representative = _user_row_for(users_slice[0], lookup) if users_slice else None
     mask = eligible_item_mask(representative, items, rules)
-    id_col = items_id_column(items)
+    id_col = require_items_id_column(items)
     allowed = set(items.loc[mask, id_col].astype(str))
     filtered = [i for i in catalog if str(i) in allowed]
     if not filtered and catalog:
