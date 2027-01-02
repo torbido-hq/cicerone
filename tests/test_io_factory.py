@@ -121,7 +121,9 @@ def test_database_write_manifest_rechecks_fence_before_append(tmp_path):
     assert checks["n"] >= 2
 
 
-def test_database_write_recommendations_rechecks_fence_after_clear(tmp_path, monkeypatch):
+def test_database_write_recommendations_rolls_back_when_the_fence_is_lost_after_the_clear(
+    tmp_path, monkeypatch
+):
     import pandas as pd
     from sqlalchemy import create_engine, inspect, text
 
@@ -186,7 +188,7 @@ def test_database_write_recommendations_rechecks_fence_after_append(tmp_path, mo
         assert stored.empty
 
 
-def test_database_write_items_rechecks_fence_after_clear(tmp_path, monkeypatch):
+def test_database_write_items_rolls_back_when_the_fence_is_lost_after_the_clear(tmp_path, monkeypatch):
     import pandas as pd
     from sqlalchemy import create_engine, inspect, text
 
