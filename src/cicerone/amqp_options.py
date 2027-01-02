@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from cicerone.config.constants import ConfigError
 from cicerone.failure_cleanup import cleanup_after_failure
 from cicerone.option_parse import (
     MAX_BROKER_TIMEOUT_SECONDS,
@@ -42,7 +43,12 @@ def amqp_timeout_seconds(options: dict[str, Any], *, prefix: str) -> float:
     )
 
 
-def apply_amqp_timeouts(params: Any, timeout_seconds: float) -> Any:
+def amqp_parameters(pika: Any, amqp_url: str, timeout_seconds: float, *, prefix: str) -> Any:
+    try:
+        params = pika.URLParameters(amqp_url)
+    except (AttributeError, SyntaxError, TypeError, ValueError):
+        # pika evaluates the query options as Python literals. The URL can hold a password, so it stays out.
+        raise ConfigError(f"{prefix}.amqp_url is not a valid AMQP URL") from None
     params.socket_timeout = timeout_seconds
     params.blocked_connection_timeout = timeout_seconds
     params.stack_timeout = timeout_seconds

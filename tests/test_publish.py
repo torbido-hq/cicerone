@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import inspect
 import json
+import traceback
 
 import pandas as pd
 import pytest
-from support.events import event_payload
+from support.events import dataset_updater, event_payload
 from support.fake_kafka import FakeProducer, install_fake_kafka
 from support.fake_rabbitmq import FakeChannel, FakeConnection, install_fake_rabbitmq
 from support.fakes import FakePublisher, hide_module, raising
@@ -14,6 +15,7 @@ from support.settings import local_output
 from cicerone.config import ConfigError, PublishSettings, make_settings
 from cicerone.events.errors import AMQPError, KafkaException
 from cicerone.events.normalize import normalize_event
+from cicerone.events.rabbitmq import RabbitMQEventSource
 from cicerone.events.store import load_recommendations_frame
 from cicerone.events.updater import IncrementalUpdater
 from cicerone.feature_config import FeatureConfig
@@ -219,6 +221,20 @@ def test_kafka_publisher_uses_timeout_seconds(monkeypatch):
     publisher.publish(pd.DataFrame())
     assert broker.flush_calls[-1] == 4.0
     publisher.close()
+
+
+@pytest.mark.parametrize("error", [AttributeError, SyntaxError, TypeError, ValueError])
+@pytest.mark.parametrize(
+    ("backend", "prefix"), [(RabbitMQPublisher, "publish"), (RabbitMQEventSource, "events")]
+)
+def test_rabbitmq_bad_amqp_url_is_a_config_error_without_the_url(monkeypatch, backend, prefix, error):
+    url = "amqp://u:secret@h/?tcp_options=5"
+    install_fake_rabbitmq(monkeypatch).url_error = error(url)
+    with pytest.raises(ConfigError, match=rf"{prefix}\.options\.amqp_url is not a valid AMQP URL") as caught:
+        backend({"amqp_url": url, "queue": "q"}).connect()
+    shown = "".join(traceback.format_exception(caught.value))
+    assert "secret" not in shown
+    assert "tcp_options" not in shown
 
 
 def test_rabbitmq_publisher_applies_timeouts(monkeypatch):
@@ -439,6 +455,16 @@ def test_updater_does_not_nack_after_sidecar_connect_type_error(tmp_path, featur
     assert publisher.published == []
     written = load_recommendations_frame(settings.output)
     assert "i9" in set(written[written["user_id"] == "u1"]["item_id"].astype(str))
+
+
+def test_a_bad_amqp_url_does_not_fail_an_incremental_write(
+    tmp_path, monkeypatch, feature_config: FeatureConfig
+):
+    install_fake_rabbitmq(monkeypatch).url_error = SyntaxError("bad option")
+    publisher = RabbitMQPublisher({"amqp_url": "amqp://h/?tcp_options=[", "queue": "q"})
+    _settings, _sink, updater = dataset_updater(tmp_path, feature_config, publisher=publisher)
+    assert updater.apply([normalize_event(event_payload())]) == 1
+    assert updater.last_publish_failed
 
 
 def test_kafka_publisher_not_connected():
