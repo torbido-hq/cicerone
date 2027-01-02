@@ -19,7 +19,7 @@ from cicerone.blending import COLD_START_USER_ID
 from cicerone.cli import configure_logging
 from cicerone.config import Settings, load_settings
 from cicerone.config.constants import ALLOCATION_THOMPSON
-from cicerone.dataset import BuiltDataset, build_dataset
+from cicerone.dataset import BuiltDataset, build_dataset, id_text
 from cicerone.errors import OPTIONAL_EVAL_ERRORS as _OPTIONAL_EVAL_ERRORS
 from cicerone.errors import PUBLISH_ERRORS as _PUBLISH_ERRORS
 from cicerone.errors import SINK_WRITE_ERRORS as _SINK_WRITE_ERRORS
@@ -147,8 +147,7 @@ def _target_user_ids(events: pd.DataFrame, users: pd.DataFrame | None) -> list[s
         columns.append(users[USER_COLUMN])
     ids: set[str] = set()
     for column in columns:
-        for user_id in column.dropna():
-            ids.add(str(user_id))
+        ids.update(id_text(column))
     return sorted(ids)
 
 

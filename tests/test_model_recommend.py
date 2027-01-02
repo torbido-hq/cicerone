@@ -785,13 +785,13 @@ def test_topk_extraction_preserves_external_ids_no_duplicates_or_seen_items(feat
     """
     now = pd.Timestamp.now(tz="UTC")
     # IDs far from 0..n-1 so reindex leaks can't look valid.
-    external_users = [1000, 2000, 3000]
-    external_items = [100, 200, 300, 400, 500, 600]
+    external_users = ["1000", "2000", "3000"]
+    external_items = ["100", "200", "300", "400", "500", "600"]
     # Distinct seen-blocks per warm user for unambiguous asserts.
     seen_by_user = {
-        1000: [100, 200, 300, 400, 500],
-        2000: [200, 300, 400, 500, 600],
-        3000: [100, 300, 400, 500, 600],
+        "1000": ["100", "200", "300", "400", "500"],
+        "2000": ["200", "300", "400", "500", "600"],
+        "3000": ["100", "300", "400", "500", "600"],
     }
     rows = []
     for user, items in seen_by_user.items():
@@ -822,7 +822,7 @@ def test_topk_extraction_preserves_external_ids_no_duplicates_or_seen_items(feat
 
     assert list(built.dataset.item_id_map.external_ids) == external_items
     assert set(built.dataset.item_id_map.internal_ids) == set(range(len(external_items)))
-    assert set(built.dataset.item_id_map.internal_ids).isdisjoint(external_items)
+    assert set(built.dataset.item_id_map.internal_ids).isdisjoint(map(int, external_items))
 
     recommendations = train_and_recommend(
         built,
@@ -835,13 +835,13 @@ def test_topk_extraction_preserves_external_ids_no_duplicates_or_seen_items(feat
     assert not recommendations.empty
     assert set(recommendations[Columns.Item]).issubset(external_items)
     assert set(recommendations[Columns.User]).issubset(external_users)
-    assert set(recommendations[Columns.Item]).isdisjoint(range(len(external_items)))
-    assert set(recommendations[Columns.User]).isdisjoint(range(len(external_users)))
+    assert set(recommendations[Columns.Item]).isdisjoint(map(str, range(len(external_items))))
+    assert set(recommendations[Columns.User]).isdisjoint(map(str, range(len(external_users))))
     assert not recommendations.duplicated(subset=[Columns.User, Columns.Item]).any()
 
     personalized = recommendations[recommendations["source"] == "personalized"]
     for user_id, group in personalized.groupby(Columns.User):
-        seen = set(seen_by_user[int(user_id)])
+        seen = set(seen_by_user[user_id])
         assert set(group[Columns.Item]).isdisjoint(seen)
 
 
