@@ -298,13 +298,11 @@ def test_a_batch_history_read_raises_when_the_database_is_down(tmp_path, options
 )
 def test_a_batch_history_read_without_occurred_at_is_unordered_on_every_database(monkeypatch, message):
     rows = pd.DataFrame([{"user_id": "u1", "item_id": "i1"}])
-    answers = iter([ProgrammingError("SELECT", {}, Exception(message)), rows])
 
-    def read_sql(*_args, **_kwargs):
-        answer = next(answers)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
+    def read_sql(sql, *_args, **_kwargs):
+        if "occurred_at" in str(sql):
+            raise ProgrammingError("SELECT", {}, Exception(message))
+        return rows
 
     monkeypatch.setattr(pd, "read_sql", read_sql)
     source = DatabaseInputSource({"database_url": "sqlite+pysqlite://"})
