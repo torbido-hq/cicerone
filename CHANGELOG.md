@@ -69,6 +69,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** a custom event source's `ack` must return the acked ids;
+  `None` is no longer read as all acked.
 - Kafka publish enables idempotent producer delivery (`enable.idempotence` and `acks=all`).
 - Kafka ingest reads with `consume()` instead of a one-message `poll(0)` loop.
 - RabbitMQ ingest `nack` uses `basic_nack(requeue=True)` instead of holding an unacked local deque.
@@ -88,6 +90,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The old rows were deleted and not restored.
 - On a `db` output, an incremental write is rolled back when the apply lock is
   lost while the users are being counted, the last step before the commit.
+- `GET /users/{user_id}` and `GET /items/{item_id}` on a dataset input return
+  list fields as lists, nested ones too. They failed with a 500, or came back
+  as the bare value when the list held one.
 - `POST /recommendations/batch` stamps every user, the batch `generated_at`, impressions, and exposures from one request-scoped manifest time.
 - `POST /recommendations/batch` loads stored rows for the requested users in one reader call per assigned variant.
 - Dashboard lookup keeps the startup availability filters and one items snapshot per request.
@@ -170,7 +175,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `KafkaEventSource` from `cicerone.events.kafka`; `RabbitMQEventSource`
     from `cicerone.events.rabbitmq`; `RedisStreamsEventSource` from
     `cicerone.events.redis_streams`; `build_event_source`,
-    `registered_event_source_kinds` from `cicerone.events.registry`;
+    `register_event_source`, `registered_event_source_kinds` from
+    `cicerone.events.registry`;
     `S3EventSource` from `cicerone.events.s3`; `WebhookEventSource` from
     `cicerone.events.webhook`.
   - `cicerone.experiment`: `PRIMARY_METRIC_WEIGHTED` from
@@ -221,7 +227,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** these unused names, which have no replacement:
   - `cicerone.blending.build_latest_ranking`
   - `cicerone.config.constants.StrategyName` (also `cicerone.config`)
-  - `cicerone.events.registry.register_event_source` (also `cicerone.events`)
   - `cicerone.events.store.count_recommendation_users`
   - `cicerone.io.base.ItemScoresWriter`
   - `cicerone.model.constants.COLLABORATIVE_EPOCHS` (also `cicerone.model`)

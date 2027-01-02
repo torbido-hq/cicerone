@@ -26,12 +26,13 @@ Job Round-Trips Recommendations Manifest And Artifact Via Files
 Serve Reads Job Output Over HTTP
     [Documentation]    /recommendations matches the files on disk, with category/availability
     ...                filters and cold-start fallback for an unknown user.
-    Serve Should Match Output Files For User    u1
+    Serve Should Match Output Files For User    u1    ?exclude_consumed=false
     Serve Should Match Output Files For User    u4
     ${fallback_ids}=    Serve Should Fallback For Unknown User
     Items Should Be Available And In Recommendations File    ${fallback_ids}
     Serve Should Support Category Filter    u1    beer    i1    i2
     Serve Should Support Exclude Unavailable    u1    i3    i4
+    Serve Should Hide Consumed Items    u1    i1    i2
 
 Dashboard HTTP Matches Serve
     [Documentation]    Dashboard status page and per-user lookup mirror what serve returns.
