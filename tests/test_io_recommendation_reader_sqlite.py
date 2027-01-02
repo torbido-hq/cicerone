@@ -734,6 +734,33 @@ def test_sqlite_item_scores_keep_a_legacy_table_when_the_insert_fails(tmp_path, 
         assert list(conn.execute(text("SELECT item_id FROM item_scores")).scalars()) == ["old"]
 
 
+@pytest.mark.parametrize("count_fails", [False, True])
+def test_sqlite_incremental_write_rolls_back_when_the_fence_is_lost_during_the_count(
+    tmp_path, monkeypatch, count_fails
+):
+    held = {"ok": True}
+    sink = DatabaseOutputSink(
+        {"database_url": _sqlite_url(tmp_path)}, fence=WriteFence(check=lambda: held["ok"])
+    )
+    rows = pd.DataFrame([{"user_id": "u1", "item_id": "old", "rank": 1, "score": 0.9, "source": "latest"}])
+    sink.write_recommendations(rows)
+    real_execute = Connection.execute
+
+    def _execute(conn, statement, *args, **kwargs):  # type: ignore[no-untyped-def]
+        if "COUNT(DISTINCT" in str(statement):
+            held["ok"] = False
+            if count_fails:
+                statement = text("SELECT COUNT(DISTINCT user_id) FROM missing_table")
+        return real_execute(conn, statement, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Connection, "execute", _execute)
+        with pytest.raises(LockLostError):
+            sink.replace_recommendations_for_users(rows.assign(item_id="new"), user_ids=["u1"])
+    with sink._engine.connect() as conn:
+        assert list(conn.execute(text("SELECT item_id FROM recommendations")).scalars()) == ["old"]
+
+
 def test_sqlite_db_sink_fence_rejects_writes(tmp_path):
     url = _sqlite_url(tmp_path)
     owned = {"v": True}
