@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - The job no longer fails, or treats every customer as new, when user ids are
   integers.
+- On a SQLite output, an incremental write that fails partway keeps the users'
+  old recommendations. They were deleted and not restored.
 
 ## [0.8.6] - 2026-11-13
 

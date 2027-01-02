@@ -47,7 +47,13 @@ from cicerone.config.constants import DEFAULT_MAX_ARTIFACT_BYTES
 from cicerone.io.applied_events import DEFAULT_APPLIED_EVENTS_TABLE, applied_cutoff, chunked
 from cicerone.io.base import manifest_newer
 from cicerone.io.db_errors import MISSING_TABLE_ERRORS, is_missing_column_error
-from cicerone.io.engines import engine_for, is_mysql_family, quote_identifier, sql_source
+from cicerone.io.engines import (
+    engine_for,
+    is_mysql_family,
+    quote_identifier,
+    savepoint_safe_begin,
+    sql_source,
+)
 from cicerone.io.options import (
     readonly_select,
     reject_oversize,
@@ -520,7 +526,7 @@ class DatabaseOutputSink:
         count_sql = text(f"SELECT COUNT(DISTINCT {quoted_user}) FROM {quoted_table}")
         if applied_keys:
             self._create_applied_events_table()
-        with self._engine.begin() as conn:
+        with self._engine.connect() as conn, savepoint_safe_begin(conn):
             self._fence.ensure()
             savepoint = conn.begin_nested()
             try:

@@ -713,3 +713,15 @@ def test_sqlite_db_reader_refresh_reports_a_failed_items_reload(tmp_path, monkey
 
     patch_module_ref(monkeypatch, "cicerone.io.db_recommendation_reader.pd", read_sql=_read_fails)
     assert reader.refresh() is False
+
+
+def test_sqlite_incremental_write_keeps_old_rows_when_the_insert_fails(tmp_path, monkeypatch):
+    sink = DatabaseOutputSink({"database_url": _sqlite_url(tmp_path)})
+    rows = pd.DataFrame([{"user_id": "u1", "item_id": "old", "rank": 1, "score": 0.9, "source": "latest"}])
+    sink.write_recommendations(rows)
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_sql", raising(OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            sink.replace_recommendations_for_users(rows.assign(item_id="new"), user_ids=["u1"])
+    with sink._engine.connect() as conn:
+        assert list(conn.execute(text("SELECT item_id FROM recommendations")).scalars()) == ["old"]
