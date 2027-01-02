@@ -12,7 +12,7 @@ from support.settings import local_output, make_settings, sqlite_output
 from support.system_spec import dashboard_users
 
 from cicerone.dashboard import ROBOTS_TAG, create_app
-from cicerone.dashboard_quality import EvalReport, _history_row, _parse_report
+from cicerone.dashboard_quality import EvalReport, _parse_report
 from cicerone.evaluation.metrics import SliceMetrics
 from cicerone.evaluation.served import ServedEvalReport
 from cicerone.evaluation.tracking import TrackEvalReport
@@ -1255,9 +1255,12 @@ def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
     ]
 
 
-def test_a_served_section_with_a_nan_metric_is_still_shown():
+def test_a_served_section_with_a_nan_metric_is_still_shown(tmp_path):
+    from cicerone.dashboard_quality import quality_context
+
     section = json.dumps(_served({"NDCG@10": 0.2, "Serendipity@10": float("nan")}))
-    assert _history_row(_parse_report({"served_eval": section}))["ndcg"] == 0.2
+    history = quality_context(_settings(tmp_path), _manifest([{"status": "success", "served_eval": section}]))
+    assert [row["ndcg"] for row in history["quality_history"]] == [0.2]
 
 
 def test_a_datetime_stamp_from_a_hand_made_manifest_table_is_ignored(tmp_path):
@@ -1286,7 +1289,7 @@ def test_quality_deltas_without_any_timestamp_use_the_run_before_last(tmp_path):
     TrackStore(settings.output).write_eval({"served_eval": _served({"NDCG@10": 0.4}, generated_at="")})
     history = [
         {"status": "success", "generated_at": stamp, "served_eval": _served({"NDCG@10": ndcg})}
-        for stamp, ndcg in (("2026-09-08T12:00:00+00:00", 0.4), ("2026-09-07T12:00:00+00:00", 0.3))
+        for stamp, ndcg in (("2026-09-08T12:00:00+00:00", 0.35), ("2026-09-07T12:00:00+00:00", 0.3))
     ]
     assert quality_context(settings, _manifest(history))["quality_deltas"]["ndcg"] == "+0.1000"
 
@@ -1321,14 +1324,11 @@ def test_split_replay_metrics_separates_diversity():
 def test_quality_deltas_include_diversity():
     from cicerone.dashboard_quality import _quality_deltas
 
-    runs = [
-        _parse_report({"served_eval": _served(metrics)})
-        for metrics in (
-            {"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2},
-            {"IntraListDiversity@10": 0.3, "Serendipity@10": 0.2},
-        )
+    current, *runs = [
+        _parse_report({"served_eval": _served({"IntraListDiversity@10": ild, "Serendipity@10": serendipity})})
+        for ild, serendipity in ((0.4, 0.2), (0.35, 0.1), (0.3, 0.2))
     ]
-    deltas = _quality_deltas(runs[0], runs, track_live=False)
+    deltas = _quality_deltas(current, runs, track_live=False)
     assert deltas["ild"] == "+0.1000"
     assert deltas["serendipity"] == "0.0000"
     assert deltas["ild_name"] == "IntraListDiversity@10"
