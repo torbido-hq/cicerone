@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from support.fakes import FakeReader, raising
 from support.prometheus_metrics import registry_metric_value
 from support.serve import items_df, recs_df, serve_feature_config, serve_settings
@@ -242,28 +243,6 @@ def test_recommendations_exclude_consumed_query_false_keeps_history_items():
     assert [row["item_id"] for row in body["items"]] == ["i1", "i2"]
 
 
-def test_consumed_item_ids_for_users_isolates_single_user_errors():
-    class _Partial(_History):
-        def get_events_for_user(self, user_id: str, limit: int) -> pd.DataFrame:
-            if user_id == "u2":
-                raise OSError("unavailable")
-            return super().get_events_for_user(user_id, limit)
-
-        def get_events_for_users(self, user_ids, limit: int) -> dict[str, pd.DataFrame]:
-            del user_ids, limit
-            raise OSError("bulk down")
-
-    history = _Partial(pd.DataFrame([{"user_id": "u1", "item_id": "i1"}, {"user_id": "u2", "item_id": "i3"}]))
-    overlay = ConsumedOverlay()
-    overlay.add_many([("u2", "i9")])
-    before = registry_metric_value("cicerone_consumed_history_failures_total")
-    assert consumed_item_ids_for_users(["u1", "u2"], history=history, overlay=overlay, lookback=10) == {
-        "u1": {"i1"},
-        "u2": {"i9"},
-    }
-    assert registry_metric_value("cicerone_consumed_history_failures_total") - before == 1
-
-
 def test_consumed_item_ids_for_users_missing_bulk_does_not_retry_per_user():
     class _MissingBulk(_CountingHistory):
         def get_events_for_users(self, user_ids, limit: int) -> dict[str, pd.DataFrame]:
@@ -282,55 +261,54 @@ def test_consumed_item_ids_for_users_missing_bulk_does_not_retry_per_user():
     assert history.single == 0
 
 
-def test_consumed_item_ids_for_users_missing_single_stops_remaining_reads():
-    class _MissingAfterFirst(_History):
-        def __init__(self, events: pd.DataFrame):
-            super().__init__(events)
-            self.single = 0
-
-        def get_events_for_user(self, user_id: str, limit: int) -> pd.DataFrame:
-            self.single += 1
-            if user_id == "u2":
-                raise FileNotFoundError("events.parquet")
-            return super().get_events_for_user(user_id, limit)
-
-        def get_events_for_users(self, user_ids, limit: int) -> dict[str, pd.DataFrame]:
-            del user_ids, limit
-            raise OSError("bulk down")
-
-    history = _MissingAfterFirst(
-        pd.DataFrame([{"user_id": "u1", "item_id": "i1"}, {"user_id": "u2", "item_id": "i3"}])
-    )
-    overlay = ConsumedOverlay()
-    overlay.add_many([("u3", "i9")])
-    assert consumed_item_ids_for_users(["u1", "u2", "u3"], history=history, overlay=overlay, lookback=10) == {
-        "u1": {"i1"},
-        "u2": set(),
-        "u3": {"i9"},
-    }
-    assert history.single == 2
-
-
-def test_consumed_item_ids_for_users_bulk_error_falls_back_per_user():
+def test_consumed_item_ids_for_users_counts_a_failed_read_once_and_does_not_retry():
     class _BoomBulk(_CountingHistory):
         def get_events_for_users(self, user_ids, limit: int) -> dict[str, pd.DataFrame]:
             self.bulk += 1
-            del user_ids, limit
-            raise OSError("bulk down")
+            raise OSError("unavailable")
 
-    history = _BoomBulk(
-        pd.DataFrame([{"user_id": "u1", "item_id": "i1"}, {"user_id": "u2", "item_id": "i3"}])
-    )
+    history = _BoomBulk(pd.DataFrame([{"user_id": "u1", "item_id": "i1"}]))
     overlay = ConsumedOverlay()
     overlay.add_many([("u1", "i2")])
     before = registry_metric_value("cicerone_consumed_history_failures_total")
     assert consumed_item_ids_for_users(["u1", "u2"], history=history, overlay=overlay, lookback=10) == {
-        "u1": {"i1", "i2"},
-        "u2": {"i3"},
+        "u1": {"i2"},
+        "u2": set(),
     }
-    assert registry_metric_value("cicerone_consumed_history_failures_total") == before
-    assert history.bulk == 1
-    assert history.single == 2
+    assert registry_metric_value("cicerone_consumed_history_failures_total") - before == 1
+    assert (history.bulk, history.single) == (1, 0)
+
+
+@pytest.mark.parametrize("options", [{}, {"events_query": "SELECT * FROM events"}])
+def test_a_batch_history_read_raises_when_the_database_is_down(tmp_path, options):
+    url = f"sqlite+pysqlite:///{tmp_path / 'missing' / 'cicerone.db'}"
+    source = DatabaseInputSource({"database_url": url, **options})
+    with pytest.raises(OperationalError, match="unable to open database file"):
+        source.get_events_for_users(["u1", "u2"], limit=5)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "no such column: occurred_at",
+        'column "occurred_at" does not exist',
+        "Unknown column 'occurred_at' in 'order clause'",
+    ],
+    ids=["sqlite", "postgres", "mysql"],
+)
+def test_a_batch_history_read_without_occurred_at_is_unordered_on_every_database(monkeypatch, message):
+    rows = pd.DataFrame([{"user_id": "u1", "item_id": "i1"}])
+    answers = iter([ProgrammingError("SELECT", {}, Exception(message)), rows])
+
+    def read_sql(*_args, **_kwargs):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(pd, "read_sql", read_sql)
+    source = DatabaseInputSource({"database_url": "sqlite+pysqlite://"})
+    assert list(source.get_events_for_users(["u1"], limit=5)["u1"]["item_id"]) == ["i1"]
 
 
 def test_sqlite_get_events_for_users_bounds_fallback_without_occurred_at(monkeypatch):

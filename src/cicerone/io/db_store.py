@@ -48,7 +48,12 @@ from sqlalchemy.types import TypeEngine
 from cicerone.config.constants import DEFAULT_MAX_ARTIFACT_BYTES, MYSQL_KEY_CHARS
 from cicerone.io.applied_events import DEFAULT_APPLIED_EVENTS_TABLE, applied_cutoff, chunked
 from cicerone.io.base import manifest_newer
-from cicerone.io.db_errors import MISSING_TABLE_ERRORS, is_missing_column_error, is_missing_table_error
+from cicerone.io.db_errors import (
+    MISSING_TABLE_ERRORS,
+    is_missing_column_any_backend,
+    is_missing_column_error,
+    is_missing_table_error,
+)
 from cicerone.io.engines import (
     TEXT_KEY_TYPE,
     create_db_engine,
@@ -390,13 +395,7 @@ class DatabaseInputSource:
             return {user_id: pd.DataFrame() for user_id in ids}
         query = self._configured_query("events_query")
         if query is not None:
-            out: dict[str, pd.DataFrame] = {}
-            for user_id in ids:
-                try:
-                    out[user_id] = self.get_events_for_user(user_id, limit)
-                except MISSING_TABLE_ERRORS:
-                    out[user_id] = pd.DataFrame()
-            return out
+            return {user_id: self.get_events_for_user(user_id, limit) for user_id in ids}
         table = quote_identifier(
             self._engine, table_option(self._options, "events_table", DEFAULT_EVENTS_TABLE)
         )
@@ -419,11 +418,12 @@ class DatabaseInputSource:
         ).bindparams(bindparam("user_ids", expanding=True))
         try:
             frame = pd.read_sql(windowed, self._engine, params={"user_ids": ids, "limit": sql_limit})
-        except MISSING_TABLE_ERRORS:
-            try:
-                frame = pd.read_sql(bounded, self._engine, params={"user_ids": ids, "limit": sql_limit})
-            except MISSING_TABLE_ERRORS:
+        except MISSING_TABLE_ERRORS as exc:
+            if is_missing_table_error(exc):
                 return {user_id: pd.DataFrame() for user_id in ids}
+            if not is_missing_column_any_backend(exc):
+                raise
+            frame = pd.read_sql(bounded, self._engine, params={"user_ids": ids, "limit": sql_limit})
         if "_cicerone_rn" in frame.columns:
             frame = frame.drop(columns=["_cicerone_rn"])
         return newest_events_by_user(frame, ids, limit)

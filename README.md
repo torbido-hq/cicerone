@@ -679,8 +679,8 @@ a column, the job recreates the `recommendation_items` table, so indexes you
 added to it by hand are lost, and on Postgres its grants too. Consumed-item hide
 (`[serve].exclude_consumed`, default on) does read `[input]` history. If that
 read fails, serve still answers and may include consumed items; alert on
-`cicerone_consumed_history_failures_total`. On a database `[input]`, the batch
-route reads an outage as an empty history, so it isn't counted there.
+`cicerone_consumed_history_failures_total`, which goes up once per failed read,
+so once for a whole batch request.
 
 `item_scores`: full-catalog `popular_score`, `latest_score`, `n_users` for
 search-index ranking (not per-user top-K). Dataset `item_scores.parquet` /

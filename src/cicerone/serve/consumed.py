@@ -23,7 +23,7 @@ _failure_log_lock = threading.Lock()
 _next_failure_log = 0.0
 
 
-def _record_history_failure(user_id: str) -> None:
+def _record_history_failure(user_ids: Sequence[str]) -> None:
     global _next_failure_log
     record_consumed_history_failure()
     with _failure_log_lock:
@@ -31,7 +31,9 @@ def _record_history_failure(user_id: str) -> None:
         if now < _next_failure_log:
             return
         _next_failure_log = now + _FAILURE_LOG_SECONDS
-    logger.exception("Failed to read [input] history for user_id=%r; consumed items may be shown", user_id)
+    logger.exception(
+        "Failed to read [input] history for %d user(s); consumed items may be shown", len(user_ids)
+    )
 
 
 def consumed_item_ids(
@@ -50,7 +52,7 @@ def consumed_item_ids(
         events = history.get_events_for_user(user_id, lookback)
     except OPTIONAL_STORE_READ_ERRORS as exc:
         if not is_storage_not_found(exc):
-            _record_history_failure(user_id)
+            _record_history_failure([user_id])
         return ids
     if events.empty or ITEM_COLUMN not in events.columns:
         return ids
@@ -72,35 +74,18 @@ def consumed_item_ids_for_users(
             out[user_id] |= overlay.item_ids(user_id)
     if history is None or lookback < 1 or not ids:
         return out
-    frames = _history_frames_for_users(history, ids, lookback)
+    try:
+        frames = history.get_events_for_users(ids, lookback)
+    except OPTIONAL_STORE_READ_ERRORS as exc:
+        if not is_storage_not_found(exc):
+            _record_history_failure(ids)
+        return out
     for user_id in ids:
         events = frames.get(user_id)
         if events is None or events.empty or ITEM_COLUMN not in events.columns:
             continue
         out[user_id].update(events[ITEM_COLUMN].astype(str).tolist())
     return out
-
-
-def _history_frames_for_users(
-    history: UserHistoryReader,
-    user_ids: list[str],
-    lookback: int,
-) -> dict[str, pd.DataFrame]:
-    try:
-        return dict(history.get_events_for_users(user_ids, lookback))
-    except OPTIONAL_STORE_READ_ERRORS as exc:
-        if is_storage_not_found(exc):
-            return {}
-        logger.debug("Bulk [input] history read failed; reading user by user", exc_info=True)
-    frames: dict[str, pd.DataFrame] = {}
-    for user_id in user_ids:
-        try:
-            frames[user_id] = history.get_events_for_user(user_id, lookback)
-        except OPTIONAL_STORE_READ_ERRORS as exc:
-            if is_storage_not_found(exc):
-                return frames
-            _record_history_failure(user_id)
-    return frames
 
 
 def drop_consumed(frame: pd.DataFrame, consumed: set[str]) -> pd.DataFrame:
