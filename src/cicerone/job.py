@@ -142,12 +142,12 @@ class JobRun:
 
 
 def _target_user_ids(events: pd.DataFrame, users: pd.DataFrame | None) -> list[Any]:
-    columns = [events[USER_COLUMN]]
+    # The models look users up by the ids in the events, so those keep their type.
+    ids = {str(user_id): user_id for user_id in events[USER_COLUMN].dropna()}
     if users is not None:
-        columns.append(users[USER_COLUMN])
-    # Not converted to text: the models look users up by the ids in the events.
-    ids = {user_id for column in columns for user_id in column.dropna()}
-    return sorted(ids, key=str)
+        for user_id in users[USER_COLUMN].dropna():
+            ids.setdefault(str(user_id), str(user_id))
+    return [ids[text] for text in sorted(ids)]
 
 
 def _refresh_pending_thompson(store: ExperimentStore, pending: dict[str, Any]) -> dict[str, Any]:
