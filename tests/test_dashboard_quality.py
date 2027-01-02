@@ -12,6 +12,7 @@ from support.settings import local_output, make_settings, sqlite_output
 from support.system_spec import dashboard_users
 
 from cicerone.dashboard import ROBOTS_TAG, create_app
+from cicerone.dashboard_quality import EvalReport, _parse_report
 from cicerone.evaluation.metrics import SliceMetrics
 from cicerone.evaluation.served import ServedEvalReport
 from cicerone.evaluation.tracking import TrackEvalReport
@@ -23,34 +24,22 @@ def _manifest(history: list[dict]) -> FakeManifest:
     return FakeManifest(history[0] if history else None, history)
 
 
-def _slice_metrics(n_impressions: int, n_clicks: int) -> SliceMetrics:
+def _slice(n_impressions: int, n_clicks: int) -> dict[str, float]:
     return SliceMetrics(
         n_impressions, n_clicks, 0, 0, n_clicks / n_impressions if n_impressions else 0.0, 0.0, 0.0, 1
-    )
-
-
-def _slice(n_impressions: int, n_clicks: int) -> dict[str, float]:
-    return _slice_metrics(n_impressions, n_clicks).as_dict()
-
-
-def _track_report(ctr: float, cvr_click: float) -> TrackEvalReport:
-    return TrackEvalReport(SliceMetrics(200, 20, 1, 0, ctr, cvr_click, 0.0, 20))
+    ).as_dict()
 
 
 def _track(ctr: float, cvr_click: float) -> dict[str, object]:
     """A stored track section with these rates."""
-    return _track_report(ctr, cvr_click).as_dict()
+    return TrackEvalReport(SliceMetrics(200, 20, 1, 0, ctr, cvr_click, 0.0, 20)).as_dict()
 
 
-def _served_report(
+def _served(
     metrics: dict[str, float], *, generated_at: str | None = None, by_source=None
-) -> ServedEvalReport:
-    return ServedEvalReport(3, 1, metrics, by_source or {}, generated_at)
-
-
-def _served(metrics: dict[str, float], **fields) -> dict[str, object]:
+) -> dict[str, object]:
     """A stored replay section with these metrics."""
-    return _served_report(metrics, **fields).as_dict()
+    return ServedEvalReport(3, 1, metrics, by_source or {}, generated_at).as_dict()
 
 
 def _settings(tmp_path, **overrides):
@@ -436,8 +425,8 @@ def test_source_metric_names_read_by_source_keys_only():
     from cicerone.dashboard_quality import _source_metric_names
 
     assert _source_metric_names(None) == []
-    report = _served_report({"NDCG@10": 0.2}, by_source={"a": {"Recall@10": 0.1}})
-    assert _source_metric_names(report) == ["Recall@10"]
+    report = _parse_report({"served_eval": _served({"NDCG@10": 0.2}, by_source={"a": {"Recall@10": 0.1}})})
+    assert _source_metric_names(report.served_eval) == ["Recall@10"]
 
 
 def test_quality_eval_enabled_empty_replay_copy(tmp_path):
@@ -794,34 +783,21 @@ def test_quality_page_shows_previous_run_delta(tmp_path):
 def test_quality_deltas_live_track_skips_latest_replay_row():
     from cicerone.dashboard_quality import _quality_deltas
 
-    latest = {
-        "ctr": 0.1,
-        "cvr_click": 0.02,
-        "served_eval": _served_report({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}),
-    }
-    previous = {
-        "ctr": 0.05,
-        "cvr_click": 0.01,
-        "served_eval": _served_report({"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}),
-    }
-    live_track = _track_report(0.2, 0.05)
-    stored_served = _served_report({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25})
-    deltas = _quality_deltas(
-        live_track,
-        stored_served,
-        [latest, previous],
-        track_live=True,
+    stored_served = _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25})
+    latest = _parse_report({"track_eval": _track(0.1, 0.02), "served_eval": stored_served})
+    previous = _parse_report(
+        {
+            "track_eval": _track(0.05, 0.01),
+            "served_eval": _served({"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}),
+        }
     )
+    live = _parse_report({"track_eval": _track(0.2, 0.05), "served_eval": stored_served})
+    deltas = _quality_deltas(live, [latest, previous], track_live=True)
     assert deltas["ctr"] == "+10.00 pp"
     assert deltas["cvr_click"] == "+3.00 pp"
     assert deltas["ndcg"] == "+0.1000"
     assert deltas["coverage"] == "+0.0500"
-    single = _quality_deltas(
-        live_track,
-        stored_served,
-        [latest],
-        track_live=True,
-    )
+    single = _quality_deltas(live, [latest], track_live=True)
     assert single["ctr"] == "+10.00 pp"
     assert single["ndcg"] == "—"
     assert single["coverage"] == "—"
@@ -830,37 +806,24 @@ def test_quality_deltas_live_track_skips_latest_replay_row():
 def test_quality_deltas_skip_newer_manifest_when_report_lags():
     from cicerone.dashboard_quality import _quality_deltas
 
-    current_served = _served_report(
+    def run(day: int, ctr: float, cvr_click: float, served: dict[str, object]) -> EvalReport:
+        return _parse_report(
+            {
+                "generated_at": f"2026-09-0{day}T12:00:00+00:00",
+                "track_eval": _track(ctr, cvr_click),
+                "served_eval": served,
+            }
+        )
+
+    current_served = _served(
         {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}, generated_at="2026-09-07T12:00:00+00:00"
     )
-    newer = {
-        "generated_at": "2026-09-09T12:00:00+00:00",
-        "ctr": 0.3,
-        "cvr_click": 0.06,
-        "served_eval": _served_report(
-            {"NDCG@10": 0.5, "CatalogCoverage@10": 0.3}, generated_at="2026-09-08T12:00:00+00:00"
-        ),
-    }
-    matching = {
-        "generated_at": "2026-09-08T12:00:00+00:00",
-        "ctr": 0.2,
-        "cvr_click": 0.05,
-        "served_eval": current_served,
-    }
-    previous = {
-        "generated_at": "2026-09-07T12:00:00+00:00",
-        "ctr": 0.1,
-        "cvr_click": 0.02,
-        "served_eval": _served_report(
-            {"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}, generated_at="2026-09-06T12:00:00+00:00"
-        ),
-    }
+    newer = _served({"NDCG@10": 0.5, "CatalogCoverage@10": 0.3}, generated_at="2026-09-08T12:00:00+00:00")
+    previous = _served({"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}, generated_at="2026-09-06T12:00:00+00:00")
     deltas = _quality_deltas(
-        _track_report(0.2, 0.05),
-        current_served,
-        [newer, matching, previous],
+        run(7, 0.2, 0.05, current_served),
+        [run(9, 0.3, 0.06, newer), run(8, 0.2, 0.05, current_served), run(7, 0.1, 0.02, previous)],
         track_live=False,
-        current_stamp="2026-09-07T12:00:00+00:00",
     )
     assert deltas["ndcg"] == "+0.1000"
     assert deltas["coverage"] == "+0.0500"
@@ -963,19 +926,14 @@ def test_quality_live_track_replay_delta_skips_current_manifest(tmp_path):
 def test_quality_catalog_delta_requires_matching_cutoff():
     from cicerone.dashboard_quality import _quality_deltas
 
-    deltas = _quality_deltas(
-        None,
-        _served_report({"NDCG@10": 0.4, "CatalogCoverage@10": 0.3, "MeanInvUserFreq@10": 2.0}),
-        [
-            {"served_eval": _served_report({"NDCG@10": 0.4, "CatalogCoverage@10": 0.3})},
-            {
-                "served_eval": _served_report(
-                    {"NDCG@5": 0.2, "CatalogCoverage@5": 0.1, "MeanInvUserFreq@5": 1.0}
-                )
-            },
-        ],
-        track_live=False,
-    )
+    runs = [
+        _parse_report({"served_eval": _served(metrics)})
+        for metrics in (
+            {"NDCG@10": 0.4, "CatalogCoverage@10": 0.3, "MeanInvUserFreq@10": 2.0},
+            {"NDCG@5": 0.2, "CatalogCoverage@5": 0.1, "MeanInvUserFreq@5": 1.0},
+        )
+    ]
+    deltas = _quality_deltas(runs[0], runs, track_live=False)
     assert deltas["ndcg"] == "—"
     assert deltas["coverage"] == "—"
     assert deltas["miuf"] == "—"
@@ -1254,18 +1212,10 @@ def test_rank_curve_inverted_note(tmp_path):
 def test_rank_curve_ignores_sparse_ranks():
     from cicerone.dashboard_quality import _rank_curve_inverted
 
-    track_eval = TrackEvalReport(
-        _slice_metrics(105, 24), by_rank={"1": _slice_metrics(100, 20), "2": _slice_metrics(5, 4)}
-    )
+    by_rank = {"1": _slice(100, 20), "2": _slice(5, 4)}
+    track_eval = _parse_report({"track_eval": {"overall": _slice(105, 24), "by_rank": by_rank}}).track_eval
     assert _rank_curve_inverted(track_eval, 100) is False
     assert _rank_curve_inverted(track_eval, 1) is True
-
-
-def test_rank_curve_orders_ranks_as_numbers():
-    from cicerone.dashboard_quality import _rank_curve_inverted
-
-    by_rank = {"10": _slice_metrics(100, 5), "1": _slice_metrics(100, 20), "2": _slice_metrics(100, 10)}
-    assert _rank_curve_inverted(TrackEvalReport(_slice_metrics(300, 35), by_rank=by_rank), 100) is False
 
 
 def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
@@ -1284,9 +1234,7 @@ def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
         {"status": "success", "triggered_by": "cron", "track_eval": "", "served_eval": None},
         {"status": "success", "triggered_by": "cron", "track_eval": "{not json"},
     ]
-    rows = quality_context(_settings(tmp_path), _manifest(history))["quality_history"]
-    shown = ("generated_at", "ctr", "cvr_click", "ndcg", "coverage")
-    assert [{key: row[key] for key in shown} for row in rows] == [
+    assert quality_context(_settings(tmp_path), _manifest(history))["quality_history"] == [
         {
             "generated_at": "2026-09-08T12:00:00+00:00",
             "ctr": 0.2,
@@ -1298,25 +1246,36 @@ def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
 
 
 def test_a_served_section_with_a_nan_metric_is_still_shown():
-    from cicerone.dashboard_quality import _quality_history
-
     section = json.dumps(_served({"NDCG@10": 0.2, "Serendipity@10": float("nan")}))
-    assert [row["ndcg"] for row in _quality_history([{"status": "success", "served_eval": section}])] == [0.2]
+    report = _parse_report({"served_eval": section}).served_eval
+    assert report is not None and report.metrics["NDCG@10"] == 0.2
+
+
+def test_a_datetime_stamp_from_a_hand_made_manifest_table_is_ignored(tmp_path):
+    from cicerone.dashboard_quality import quality_context
+
+    runs = [
+        {"status": "success", "generated_at": stamp, "track_eval": json.dumps(_track(0.2, 0.1))}
+        for stamp in (pd.Timestamp("2026-09-08"), "2026-09-07T12:00:00+00:00")
+    ]
+    rows = quality_context(_settings(tmp_path), _manifest(runs))["quality_history"]
+    assert [row["generated_at"] for row in rows] == [None, "2026-09-07T12:00:00+00:00"]
+
+
+def test_rank_curve_orders_ranks_as_numbers():
+    from cicerone.dashboard_quality import _rank_curve_inverted
+
+    by_rank = {"10": _slice(100, 5), "1": _slice(100, 20), "2": _slice(100, 10)}
+    track_eval = _parse_report({"track_eval": {"overall": _slice(300, 35), "by_rank": by_rank}}).track_eval
+    assert _rank_curve_inverted(track_eval, 100) is False
 
 
 def test_split_replay_metrics_separates_diversity():
     from cicerone.dashboard_quality import _split_replay_metrics
 
-    ranking, catalog, diversity = _split_replay_metrics(
-        _served_report(
-            {
-                "NDCG@10": 0.4,
-                "CatalogCoverage@10": 0.2,
-                "IntraListDiversity@10": 0.5,
-                "Serendipity@10": 0.1,
-            }
-        )
-    )
+    metrics = {"NDCG@10": 0.4, "CatalogCoverage@10": 0.2, "IntraListDiversity@10": 0.5, "Serendipity@10": 0.1}
+    report = _parse_report({"served_eval": _served(metrics)})
+    ranking, catalog, diversity = _split_replay_metrics(report.served_eval)
     assert ranking == {"NDCG@10": 0.4}
     assert catalog == {"CatalogCoverage@10": 0.2}
     assert diversity == {"IntraListDiversity@10": 0.5, "Serendipity@10": 0.1}
@@ -1325,15 +1284,14 @@ def test_split_replay_metrics_separates_diversity():
 def test_quality_deltas_include_diversity():
     from cicerone.dashboard_quality import _quality_deltas
 
-    deltas = _quality_deltas(
-        None,
-        _served_report({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2}),
-        [
-            {"served_eval": _served_report({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2})},
-            {"served_eval": _served_report({"IntraListDiversity@10": 0.3, "Serendipity@10": 0.2})},
-        ],
-        track_live=False,
-    )
+    runs = [
+        _parse_report({"served_eval": _served(metrics)})
+        for metrics in (
+            {"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2},
+            {"IntraListDiversity@10": 0.3, "Serendipity@10": 0.2},
+        )
+    ]
+    deltas = _quality_deltas(runs[0], runs, track_live=False)
     assert deltas["ild"] == "+0.1000"
     assert deltas["serendipity"] == "0.0000"
     assert deltas["ild_name"] == "IntraListDiversity@10"
