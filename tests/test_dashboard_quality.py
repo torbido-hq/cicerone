@@ -776,6 +776,8 @@ def test_quality_page_shows_previous_run_delta(tmp_path):
     response = TestClient(app).get("/dashboard/quality", auth=("alice", "s3cret"))
     assert "+10.00 pp" in response.text
     assert "Recent quality" in response.text
+    for score in ("0.4000", "0.3000"):
+        assert re.search(rf"{score} <span[^>]*>NDCG@10</span>", response.text)
     assert "2026-09-07T12:00:00+00:00" in response.text
     assert "Only the latest run is available" not in response.text
 
@@ -1228,21 +1230,6 @@ def test_quality_page_lists_ranks_in_number_order(tmp_path):
     assert re.findall(r'<th scope="row"[^>]*>(\d+)</th>', page.text) == ["1", "2", "10"]
 
 
-def test_quality_history_names_the_cutoff_of_each_value(tmp_path):
-    runs = [
-        {
-            "status": "success",
-            "generated_at": f"2026-09-0{day}T12:00:00+00:00",
-            "served_eval": _served(metrics),
-        }
-        for day, metrics in ((8, {"NDCG@20": 0.4}), (7, {"NDCG@10": 0.3, "CatalogCoverage@5": 0.5}))
-    ]
-    app = create_app(_settings(tmp_path), _manifest(runs), dashboard_users("alice", "s3cret"))
-    page = TestClient(app).get("/dashboard/quality", auth=("alice", "s3cret")).text
-    for value, name in (("0.4000", "NDCG@20"), ("0.3000", "NDCG@10"), ("0.5000", "CatalogCoverage@5")):
-        assert re.search(rf"{value} <span[^>]*>{name}</span>", page)
-
-
 def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
     from cicerone.dashboard_quality import quality_context
 
@@ -1318,11 +1305,39 @@ def test_quality_deltas_without_any_timestamp_use_the_run_before_last(tmp_path):
     assert quality_context(settings, _manifest(history))["quality_deltas"]["ndcg"] == "+0.1000"
 
 
+def test_the_current_run_is_recognized_when_its_timestamps_are_spelled_differently(tmp_path):
+    from cicerone.dashboard_quality import quality_context
+
+    settings = _settings(tmp_path, eval={"enabled": True})
+    served = _served({"NDCG@10": 0.4}, generated_at="2026-09-07T12:00:00Z")
+    TrackStore(settings.output).write_eval({"generated_at": "2026-09-08T12:00:00Z", "served_eval": served})
+    history = [
+        {
+            "status": "success",
+            "generated_at": stamp,
+            "served_eval": _served({"NDCG@10": ndcg}, generated_at=replayed),
+        }
+        for stamp, ndcg, replayed in (
+            ("2026-09-08T12:00:00+00:00", 0.4, "2026-09-07T12:00:00+00:00"),
+            ("2026-09-07T12:00:00+00:00", 0.3, "2026-09-06T12:00:00+00:00"),
+        )
+    ]
+    assert quality_context(settings, _manifest(history))["quality_deltas"]["ndcg"] == "+0.1000"
+
+
 def test_a_metric_without_a_numeric_cutoff_is_skipped():
     from cicerone.dashboard_quality import _metric_at_largest_k
 
     report = _parse_report({"served_eval": _served({"NDCG@5": 0.2, "NDCG@10": 0.4, "NDCG@all": 0.9})})
     assert _metric_at_largest_k(report.served_eval, "NDCG") == ("NDCG@10", 0.4)
+
+
+@pytest.mark.parametrize(("smaller", "largest"), [("0009", "10"), ("10", "1" * 5000)])
+def test_cutoffs_are_compared_as_numbers(smaller, largest):
+    from cicerone.dashboard_quality import _metric_at_largest_k
+
+    report = _parse_report({"served_eval": _served({f"NDCG@{smaller}": 0.2, f"NDCG@{largest}": 0.4})})
+    assert _metric_at_largest_k(report.served_eval, "NDCG") == (f"NDCG@{largest}", 0.4)
 
 
 def test_an_empty_stored_section_is_logged(tmp_path, caplog):

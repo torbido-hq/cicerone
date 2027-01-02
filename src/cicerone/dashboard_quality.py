@@ -6,6 +6,7 @@ import logging
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from decimal import Decimal
 from functools import partial
 from itertools import pairwise
 from typing import Any, TypeVar
@@ -179,7 +180,8 @@ def _metric_at_largest_k(
     cutoffs = {k: name for name, (stem, _, k) in parts.items() if stem == prefix and k.isdecimal()}
     if not cutoffs:
         return None, None
-    name = cutoffs[max(cutoffs, key=lambda k: (len(k), k))]
+    # Decimal, because int() refuses more than 4300 digits.
+    name = cutoffs[max(cutoffs, key=Decimal)]
     return name, metrics[name]
 
 
