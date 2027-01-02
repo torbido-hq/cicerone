@@ -57,7 +57,12 @@ from cicerone.events.updater_merge import INCREMENTAL_SOURCE
 from cicerone.events.worker import EventWorker
 from cicerone.feature_config import load_feature_config
 from cicerone.io.db_store import DEFAULT_EVENTS_TABLE, DEFAULT_ITEMS_TABLE, DEFAULT_USERS_TABLE
-from cicerone.io.factory import build_manifest_reader, build_output_sink, build_recommendation_reader
+from cicerone.io.factory import (
+    build_input_source,
+    build_manifest_reader,
+    build_output_sink,
+    build_recommendation_reader,
+)
 from cicerone.track.store import TrackStore
 from cicerone.track.store_common import EVAL_FILENAME, HISTORY_DIR, TRACK_FILENAME
 
@@ -259,10 +264,10 @@ class CiceroneSystemLibrary:
         assert artifact_users <= {"u1", "u2", COLD_START_USER_ID}
 
     # -- serve assertions ----------------------------------------------------
-    def _serve_should_return(self, user_id: str, expected_ids: list[str], generated_at: str) -> None:
-        response = self._serve().get(
-            f"/recommendations/{user_id}?exclude_consumed=false", headers=SERVE_HEADERS
-        )
+    def _serve_should_return(
+        self, user_id: str, expected_ids: list[str], generated_at: str, query: str
+    ) -> None:
+        response = self._serve().get(f"/recommendations/{user_id}{query}", headers=SERVE_HEADERS)
         assert response.status_code == 200
         body = response.json()
         assert body["user_id"] == user_id
@@ -272,10 +277,10 @@ class CiceroneSystemLibrary:
         assert body["generated_at"] == generated_at
         assert response.headers.get("X-Generated-At") == generated_at
 
-    def serve_should_return_recommendations_for_user(self, user_id: str) -> None:
+    def serve_should_return_recommendations_for_user(self, user_id: str, query: str = "") -> None:
         latest = self._manifest_reader().read_latest()
         assert latest is not None
-        self._serve_should_return(user_id, self._expected_ids(user_id), str(latest["generated_at"]))
+        self._serve_should_return(user_id, self._expected_ids(user_id), str(latest["generated_at"]), query)
 
     def serve_should_fallback_for_unknown_user(self) -> list[str]:
         response = self._serve().get("/recommendations/u-unknown", headers=SERVE_HEADERS)
@@ -316,7 +321,7 @@ class CiceroneSystemLibrary:
         assert served_ids.isdisjoint(excluded_ids)
         assert served_ids <= self._available_item_ids()
 
-    def serve_should_hide_consumed_items(self, user_id: str, *item_ids: str) -> None:
+    def serve_should_hide_consumed_items(self, user_id: str, *item_ids: str, still_served: str = "") -> None:
         serve = self.events_serve or self._serve()
 
         def served(query: str) -> set[str]:
@@ -325,7 +330,7 @@ class CiceroneSystemLibrary:
             return {row["item_id"] for row in response.json()["items"]}
 
         assert set(item_ids) <= served("?exclude_consumed=false")
-        assert served("").isdisjoint(item_ids)
+        assert served("") == ({still_served} if still_served else set())
 
     def serve_request(self, method: str, path: str, status: int = 200, **body: Any) -> dict[str, Any]:
         response = self._serve().request(method, path, headers=SERVE_HEADERS, json=body or None)
@@ -523,6 +528,11 @@ class CiceroneSystemLibrary:
         assert incremental[0]["source"] == INCREMENTAL_SOURCE
         assert {row["item_id"] for row in body["items"]}.isdisjoint(excluded_ids)
 
+    def input_should_hold_event(self, user_id: str, item_id: str) -> None:
+        assert _has_row(
+            build_input_source(self.settings.input).read_events(), user_id=user_id, item_id=item_id
+        )
+
     def manifest_should_record_incremental_flush(self, applied: int) -> None:
         latest = self._manifest_reader().read_latest()
         assert latest is not None
@@ -603,10 +613,10 @@ class CiceroneSystemLibrary:
         assert (self.output_path / ARTIFACT_FILENAME).read_bytes() == payload
         assert not recommend_from_loaded(loads_artifact(payload), ["u1"], top_k=3).empty
 
-    def serve_should_match_output_files_for_user(self, user_id: str) -> None:
+    def serve_should_match_output_files_for_user(self, user_id: str, query: str = "") -> None:
         expected = available_ids_from_files(self.output_path, user_id, settings=self.settings)
         generated_at = json.loads((self.output_path / "manifest.json").read_text())["generated_at"]
-        self._serve_should_return(user_id, expected, generated_at)
+        self._serve_should_return(user_id, expected, generated_at, query)
 
     def dataset_track_file_should_hold_exactly(self, event_ids: list[str]) -> None:
         track_path = self.output_path / TRACK_FILENAME

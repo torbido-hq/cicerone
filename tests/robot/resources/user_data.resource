@@ -13,7 +13,7 @@ Forget User Should Erase Only That User
     Output Should Hold Rows For    u2
     ${body}=    Serve Request    GET    /recommendations/u1
     Should Be True    ${body}[fallback]
-    Serve Should Return Recommendations For User    u2
+    Serve Should Return Recommendations For User    u2    ?exclude_consumed=false
     Serve Request    GET    /users/u1
     ${report}=    Run Cicerone    forget-user    u1
     Should Contain    ${report}    recommendations=0 track=0 exposures=0 history=0

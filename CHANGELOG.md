@@ -69,6 +69,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **Breaking:** a custom event source's `ack` must return the acked ids;
+  `None` is no longer read as all acked.
 - Kafka publish enables idempotent producer delivery (`enable.idempotence` and `acks=all`).
 - Kafka ingest reads with `consume()` instead of a one-message `poll(0)` loop.
 - RabbitMQ ingest `nack` uses `basic_nack(requeue=True)` instead of holding an unacked local deque.
@@ -83,8 +85,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A failed `[input]` history read on serve, which lets consumed items through, is
+  counted in `cicerone_consumed_history_failures_total` and logged at most once
+  a minute. Only the first one since startup was logged.
+- When writing outputs or track data fails with an error that has no message,
+  such as a timeout, the run's manifest names the error type. Its `error` was
+  empty.
+- A RabbitMQ `amqp_url` with bad query options (`?tcp_options=5`) is reported as
+  a `ConfigError` by publish and events. On publish after an incremental write,
+  some of these errors stopped the events worker.
 - On a `db` output, a job no longer fails once the items catalog gains a column:
-  the missing column is added to `recommendation_items`.
+  `recommendation_items` is recreated with the new column, so indexes added to
+  it by hand are lost, and on Postgres its grants too.
+- On a SQLite output, an incremental write that fails partway keeps the users'
+  old recommendations, and a failed `item_scores` rebuild keeps the old table.
+  The old rows were deleted and not restored.
+- On a `db` output, an incremental write is rolled back when the apply lock is
+  lost while the users are being counted, the last step before the commit.
+- `GET /users/{user_id}` and `GET /items/{item_id}` on a dataset input return
+  list fields as lists, nested ones too. They failed with a 500, or came back
+  as the bare value when the list held one.
 - `POST /recommendations/batch` stamps every user, the batch `generated_at`, impressions, and exposures from one request-scoped manifest time.
 - `POST /recommendations/batch` loads stored rows for the requested users in one reader call per assigned variant.
 - Dashboard lookup keeps the startup availability filters and one items snapshot per request.
@@ -167,7 +187,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     `KafkaEventSource` from `cicerone.events.kafka`; `RabbitMQEventSource`
     from `cicerone.events.rabbitmq`; `RedisStreamsEventSource` from
     `cicerone.events.redis_streams`; `build_event_source`,
-    `registered_event_source_kinds` from `cicerone.events.registry`;
+    `register_event_source`, `registered_event_source_kinds` from
+    `cicerone.events.registry`;
     `S3EventSource` from `cicerone.events.s3`; `WebhookEventSource` from
     `cicerone.events.webhook`.
   - `cicerone.experiment`: `PRIMARY_METRIC_WEIGHTED` from
@@ -218,7 +239,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Breaking:** these unused names, which have no replacement:
   - `cicerone.blending.build_latest_ranking`
   - `cicerone.config.constants.StrategyName` (also `cicerone.config`)
-  - `cicerone.events.registry.register_event_source` (also `cicerone.events`)
   - `cicerone.events.store.count_recommendation_users`
   - `cicerone.io.base.ItemScoresWriter`
   - `cicerone.model.constants.COLLABORATIVE_EPOCHS` (also `cicerone.model`)

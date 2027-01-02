@@ -79,6 +79,25 @@ def test_item_row_or_none_found_and_missing_column():
     assert filter_item_row(pd.DataFrame([{"name": "x"}]), "i1").empty
 
 
+@pytest.mark.parametrize(
+    ("stored", "returned"),
+    [
+        (["ipa", "stout"], ["ipa", "stout"]),
+        (["ipa"], ["ipa"]),
+        ([], []),
+        (["ipa", None], ["ipa", None]),
+        ([1.5, None], [1.5, None]),
+        ([["a", "b"], ["c"]], [["a", "b"], ["c"]]),
+        ({"tags": ["vip"]}, {"tags": ["vip"]}),
+        ([pd.Timestamp("2026-01-01")], ["2026-01-01T00:00:00"]),
+    ],
+)
+def test_parquet_lists_read_back_as_json(tmp_path, stored, returned):
+    path = tmp_path / "users.parquet"
+    pd.DataFrame([{"user_id": "u1", "labels": stored}]).to_parquet(path, index=False)
+    assert user_row_or_none(pd.read_parquet(path), "u1") == {"user_id": "u1", "labels": returned}
+
+
 def test_jsonable_row_isoformat():
     payload = jsonable_row({"occurred_at": datetime(2026, 9, 11, 12, 0, tzinfo=UTC)})
     assert payload["occurred_at"].startswith("2026-09-11T12:00:00")

@@ -22,6 +22,7 @@ EXPECTED_FAMILIES = {
     "cicerone_events_leader": ("gauge", []),
     "cicerone_events_lock": ("counter", ["status"]),
     "cicerone_events_replayed": ("counter", []),
+    "cicerone_consumed_history_failures": ("counter", []),
     "cicerone_events_source_connected": ("gauge", []),
     "cicerone_events_source_lag": ("gauge", []),
     "cicerone_events_tick_errors": ("counter", []),

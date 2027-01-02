@@ -107,6 +107,11 @@ than Postgres, SQLite or MySQL.
 On MySQL/MariaDB the `recommendations` and `recommendation_items` tables
 must use a transactional engine (InnoDB): a full write empties them with
 `DELETE` and rolls back on failure.
+When the catalog gains a column, the job fills a new table and swaps it in
+instead. It uses the names `recommendation_items__new` and
+`recommendation_items__old` (your table name plus the suffix) and drops any table
+already there. The database user needs `CREATE`, `INSERT`, `ALTER` and `DROP` on
+both, and the table name can have at most 59 characters.
 New `model_artifacts` tables use `LONGBLOB` and `DATETIME(6)` there. A table
 created before 0.8.6 stays a 64 KB `BLOB`, and its one-second `written_at` lets
 a same-second write slip past the online update's check, until you run
