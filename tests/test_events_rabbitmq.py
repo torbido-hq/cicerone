@@ -1190,6 +1190,21 @@ def test_unparsable_body_is_discarded_like_invalid_json(monkeypatch, caplog, bod
     source.close()
 
 
+def test_event_ids_are_regenerated_on_redelivery(monkeypatch):
+    broker = install_fake_rabbitmq(monkeypatch)
+    payload = event_payload()
+    payload.pop("event_id")
+    source = RabbitMQEventSource(_options())
+    source.connect()
+    ids = []
+    for _delivery in range(2):
+        broker.enqueue("cicerone.events", payload)
+        ids += [event.event_id for event in source.poll(10)]
+    source.close()
+    assert len(set(ids)) == 2
+    assert source.ephemeral_event_ids is True
+
+
 def test_idempotency_key_is_the_event_id(monkeypatch):
     broker = install_fake_rabbitmq(monkeypatch)
     payload = event_payload(idempotency_key="ik")
