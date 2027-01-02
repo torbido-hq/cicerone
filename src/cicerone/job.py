@@ -121,6 +121,8 @@ class JobRecommendations(NamedTuple):
 class JobWriteResult:
     manifest_written: bool = False
     success_generated_at: str | None = None
+    # Some outputs may be stored without the success manifest: failing now leaves partial outputs.
+    incomplete: bool = False
 
 
 @dataclass
@@ -526,22 +528,19 @@ def _write_job_outputs(
     target_users: list[str],
     automl_result: CandidateResult | None,
     feature_config: FeatureConfig,
-) -> JobWriteResult:
-    settings, sink, manifest = run.settings, run.sink, run.manifest
+) -> None:
+    settings, sink, manifest, result = run.settings, run.sink, run.manifest, run.written
     retrain = retrain_fence(None, run.fence.check)
-    recommendations, fitted = scored.recommendations, scored.fitted
-    weights, rrf_k = scored.weights, scored.rrf_k
+    fitted, weights, rrf_k = scored.fitted, scored.weights, scored.rrf_k
     run_models = list(scored.run_plan.recommend_models)
-    model_weights_str = (
-        ",".join(f"{name}={weights.get(name, 1.0)}" for name in run_models) if weights is not None else ""
-    )
-    artifact_bytes: bytes | None = None
+    # In order: the success manifest comes only after all of them.
+    steps: list[Callable[[], object]] = []
     if settings.save_model_artifact:
         artifact_models = [name for name in run_models if name in fitted]
         artifact_weights = (
             {name: weights.get(name, 1.0) for name in artifact_models} if weights is not None else None
         )
-        artifact_bytes = dumps_artifact(
+        artifact = dumps_artifact(
             build_artifact(
                 fitted=fitted,
                 built=built,
@@ -552,94 +551,87 @@ def _write_job_outputs(
             ),
             hmac_key=settings.output.artifact_hmac_key,
         )
+        steps.append(partial(_write_artifact, run, artifact))
+    if items is not None and not items.empty:
+        steps.append(partial(sink.write_items_snapshot, items))
+    steps.append(partial(sink.write_recommendations, scored.recommendations))
+    if run.pending_thompson is not None:
+        steps.append(partial(_write_thompson_state, run, run.pending_thompson))
 
-    result = run.written
-    # Artifact → snapshot → recommendations; success only after all writes.
-    outputs_written = False
     retrain.ensure()
-    try:
-        with sink.recommendations_write():
-            try:
-                if artifact_bytes is not None:
-                    ensure_publication_fence(sink, retrain)
-                    # Set before each write: a store can commit and still raise (e.g. a response timeout).
-                    outputs_written = True
-                    sink.write_model_artifact(artifact_bytes)
-                    manifest.artifact_written = True
-                    manifest.artifact_schema_version = ARTIFACT_SCHEMA_VERSION
-
-                if items is not None and not items.empty:
-                    ensure_publication_fence(sink, retrain)
-                    outputs_written = True
-                    sink.write_items_snapshot(items)
-
+    with sink.recommendations_write():
+        try:
+            for step in steps:
                 ensure_publication_fence(sink, retrain)
-                outputs_written = True
-                sink.write_recommendations(recommendations)
-                if run.pending_thompson is not None:
-                    ensure_publication_fence(sink, retrain)
-                    store = ExperimentStore(settings.output, fence=run.fence)
-                    store.write_state(_refresh_pending_thompson(store, run.pending_thompson))
-                ensure_publication_fence(sink, retrain)
-                # Compute first: a raise here must leave the manifest untouched, status included.
-                n_events = int(len(events))
-                n_target_users = len(target_users)
-                n_users_with_recommendations = _recommendation_user_count(recommendations)
-                n_items = int(built.dataset.item_id_map.external_ids.shape[0])
-                models = ",".join(run_models)
-                automl_metrics = (
-                    ",".join(
-                        f"{name}={automl_result.metrics[name]:.4f}" for name in sorted(automl_result.metrics)
-                    )
-                    if automl_result is not None
-                    else ""
-                )
-                track_eval = json.dumps(run.track_eval_payload) if run.track_eval_payload else ""
-                served_eval = json.dumps(run.served_eval_payload) if run.served_eval_payload else ""
-                manifest.status = "success"
-                manifest.n_events = n_events
-                manifest.n_target_users = n_target_users
-                manifest.n_users_with_recommendations = n_users_with_recommendations
-                manifest.n_items = n_items
-                manifest.models = models
-                manifest.model_weights = model_weights_str
-                manifest.rrf_k = rrf_k if rrf_k is not None else RRF_K
-                manifest.automl_metrics = automl_metrics
-                manifest.track_eval = track_eval
-                manifest.served_eval = served_eval
+                # Set before the write: a store can commit and still raise (e.g. a response timeout).
+                result.incomplete = True
+                step()
+            ensure_publication_fence(sink, retrain)
+            _mark_success(run, scored, events, built, target_users, automl_result)
+            # Set before writing, so a failure rewrite can replace a manifest that committed then raised.
+            result.success_generated_at = manifest.generated_at
+            if write_job_manifest(sink, manifest):
+                result.manifest_written = True
+            else:
+                result.success_generated_at = None
+            result.incomplete = False
+        except _SINK_WRITE_ERRORS as exc:
+            manifest.partial_outputs = result.incomplete
+            if manifest.status != "success" and not skip_stale_job_manifest(run.fence, exc=exc):
+                manifest.error = truncate_job_error(exc)
                 manifest.generated_at = datetime.now(UTC).isoformat()
-                ensure_publication_fence(sink, retrain)
-                # Set before writing, so a failure rewrite can replace a manifest that committed then raised.
-                result.success_generated_at = manifest.generated_at
-                if write_job_manifest(sink, manifest):
-                    result.manifest_written = True
-                else:
-                    result.success_generated_at = None
-            except _SINK_WRITE_ERRORS as exc:
-                if outputs_written or manifest.artifact_written:
-                    manifest.partial_outputs = True
-                if (
-                    not result.manifest_written
-                    and manifest.status != "success"
-                    and not skip_stale_job_manifest(run.fence, exc=exc)
-                ):
-                    manifest.error = truncate_job_error(exc)
-                    manifest.generated_at = datetime.now(UTC).isoformat()
-                    try:
-                        if write_job_manifest(sink, manifest, skip_if_newer_than=run.started_at):
-                            result.manifest_written = True
-                    except _SINK_WRITE_ERRORS as manifest_exc:
-                        _log_caught(
-                            "Failed to write manifest; original job error (if any) is preserved",
-                            manifest_exc,
-                            log=logger,
-                        )
-                raise
-    except BaseException:
-        if outputs_written or manifest.artifact_written:
-            manifest.partial_outputs = True
-        raise
-    return result
+                try:
+                    if write_job_manifest(sink, manifest, skip_if_newer_than=run.started_at):
+                        result.manifest_written = True
+                except _SINK_WRITE_ERRORS as manifest_exc:
+                    _log_caught(
+                        "Failed to write manifest; original job error (if any) is preserved",
+                        manifest_exc,
+                        log=logger,
+                    )
+            raise
+
+
+def _write_artifact(run: JobRun, artifact: bytes) -> None:
+    run.sink.write_model_artifact(artifact)
+    run.manifest.artifact_written = True
+    run.manifest.artifact_schema_version = ARTIFACT_SCHEMA_VERSION
+
+
+def _write_thompson_state(run: JobRun, pending: dict[str, Any]) -> None:
+    store = ExperimentStore(run.settings.output, fence=run.fence)
+    store.write_state(_refresh_pending_thompson(store, pending))
+
+
+def _mark_success(
+    run: JobRun,
+    scored: JobRecommendations,
+    events: pd.DataFrame,
+    built: BuiltDataset,
+    target_users: list[str],
+    automl_result: CandidateResult | None,
+) -> None:
+    manifest, weights = run.manifest, scored.weights
+    run_models = scored.run_plan.recommend_models
+    # Compute first: an error here must leave every success field unset.
+    n_users = _recommendation_user_count(scored.recommendations)
+    metrics = automl_result.metrics if automl_result is not None else {}
+    automl_metrics = ",".join(f"{name}={metrics[name]:.4f}" for name in sorted(metrics))
+    track_eval = json.dumps(run.track_eval_payload) if run.track_eval_payload else ""
+    served_eval = json.dumps(run.served_eval_payload) if run.served_eval_payload else ""
+    manifest.n_users_with_recommendations = n_users
+    manifest.n_events = len(events)
+    manifest.n_target_users = len(target_users)
+    manifest.n_items = len(built.dataset.item_id_map.external_ids)
+    manifest.models = ",".join(run_models)
+    if weights is not None:
+        manifest.model_weights = ",".join(f"{name}={weights.get(name, 1.0)}" for name in run_models)
+    manifest.rrf_k = scored.rrf_k if scored.rrf_k is not None else RRF_K
+    manifest.automl_metrics = automl_metrics
+    manifest.track_eval = track_eval
+    manifest.served_eval = served_eval
+    manifest.status = "success"
+    manifest.generated_at = datetime.now(UTC).isoformat()
 
 
 def _publish_job_sidecar(run: JobRun) -> None:
@@ -750,13 +742,12 @@ def run(triggered_by: str = "manual", *, fence_check: Callable[[], bool] | None 
 
 
 def _record_run_failure(run: JobRun, exc: BaseException) -> None:
-    # Status and a reason first: formatting ``exc`` can itself raise.
     if run.manifest.status == "success":
         run.manifest.status = "failed"
         run.written.manifest_written = False
         run.replace_success_manifest = True
-    run.manifest.error = type(exc).__name__
-    run.manifest.error = truncate_job_error(exc) or run.manifest.error
+    run.manifest.partial_outputs = run.written.incomplete
+    run.manifest.error = truncate_job_error(exc) or type(exc).__name__
 
 
 def _run_job(settings: Settings, triggered_by: str, fence_check: Callable[[], bool] | None) -> None:
@@ -850,12 +841,7 @@ def _run_job(settings: Settings, triggered_by: str, fence_check: Callable[[], bo
         # An interrupt after the success manifest is committed must not rewrite the finished run.
         if not isinstance(exc, Exception) and run.written.manifest_written:
             raise
-        try:
-            _record_run_failure(run, exc)
-        except BaseException as record_exc:
-            # Finalize must see the exception that actually propagates.
-            error = record_exc
-            raise
+        _record_run_failure(run, exc)
         raise
     finally:
         _finalize_job(run, error)

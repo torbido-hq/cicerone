@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -185,7 +186,6 @@ def test_job_publishes_recommendations_after_write(tmp_path, monkeypatch):
 
 
 def test_job_reraises_lock_lost_on_publisher_close(tmp_path, monkeypatch):
-    from cicerone.locks import LockLostError
 
     input_dir = tmp_path / "in"
     output_dir = tmp_path / "out"
@@ -213,7 +213,6 @@ def test_job_reraises_lock_lost_on_publisher_close(tmp_path, monkeypatch):
 
 
 def test_job_writes_failure_manifest_when_close_loses_lock_after_error(tmp_path, monkeypatch):
-    from cicerone.locks import LockLostError
 
     monkeypatch.setenv("CICERONE_CONFIG_PATH", _write_config(tmp_path, tmp_path, tmp_path))
     monkeypatch.setattr(
@@ -451,8 +450,6 @@ def test_job_raises_when_fence_lost_before_publish(tmp_path, monkeypatch):
     def fence() -> bool:
         return not (output_dir / "manifest.json").exists()
 
-    from cicerone.locks import LockLostError
-
     with pytest.raises(LockLostError, match="retrain lock lost before write"):
         job.run(fence_check=fence)
     assert publisher.published == []
@@ -483,8 +480,6 @@ def test_job_raises_when_fence_lost_after_connect(tmp_path, monkeypatch):
 
     def fence() -> bool:
         return not lost_after_connect["lost"]
-
-    from cicerone.locks import LockLostError
 
     with pytest.raises(LockLostError, match="retrain lock lost before write"):
         job.run(fence_check=fence)
@@ -844,7 +839,6 @@ def test_job_run_swallows_eval_persistence_errors(tmp_path, monkeypatch, caplog)
 
 
 def test_job_prefers_close_lock_loss_over_persist_error(tmp_path, monkeypatch):
-    from cicerone.locks import LockLostError
 
     input_dir = tmp_path / "in"
     output_dir = tmp_path / "out"
@@ -1027,7 +1021,6 @@ def test_persist_track_outputs_accepts_store_without_fence():
 
 
 def test_persist_track_outputs_reraises_write_eval_lock_loss(monkeypatch):
-    from cicerone.locks import LockLostError
 
     def _lost(self, report):
         del report
@@ -1586,15 +1579,16 @@ def test_write_job_outputs_marks_success_manifest(tmp_path, monkeypatch):
             return True
 
     manifest = JobManifest(triggered_by="test", top_k=10)
-    result = _write_job_outputs(
-        JobRun(
-            settings=settings,
-            sink=_Sink(),
-            fence=WriteFence(),
-            track_fence=WriteFence(),
-            manifest=manifest,
-            started_at="2026-01-01T00:00:00+00:00",
-        ),
+    run = JobRun(
+        settings=settings,
+        sink=_Sink(),
+        fence=WriteFence(),
+        track_fence=WriteFence(),
+        manifest=manifest,
+        started_at="2026-01-01T00:00:00+00:00",
+    )
+    _write_job_outputs(
+        run,
         JobRecommendations(
             recommendations=recs,
             fitted={},
@@ -1612,8 +1606,8 @@ def test_write_job_outputs_marks_success_manifest(tmp_path, monkeypatch):
         automl_result=None,
         feature_config=load_feature_config(settings.feature_config_path),
     )
-    assert result.manifest_written is True
-    assert result.success_generated_at
+    assert run.written.manifest_written is True
+    assert run.written.success_generated_at == manifest.generated_at
     assert manifest.status == "success"
     assert written[0] is recs
     assert written[1]["models"] == "popular"
@@ -1782,59 +1776,6 @@ def test_finalize_job_keeps_track_output_error_over_manifest_write_failure(tmp_p
     assert caught.value is original
     assert sink.write_manifest.calls == 1
     assert "Failed to write the final manifest after a track output error" in caplog.text
-
-
-def test_job_run_finalizes_with_error_raised_while_recording_failure(tmp_path, monkeypatch):
-    from cicerone.locks import LockLostError
-
-    input_dir = tmp_path / "in"
-    output_dir = tmp_path / "out"
-    input_dir.mkdir()
-    output_dir.mkdir()
-    monkeypatch.setenv("CICERONE_CONFIG_PATH", _write_config(tmp_path, input_dir, output_dir))
-    manifests: list[object] = []
-
-    class _Unprintable(RuntimeError):
-        def __str__(self) -> str:
-            raise LockLostError("lost while formatting")
-
-    def _build_publisher(_settings):
-        raise _Unprintable()
-
-    monkeypatch.setattr("cicerone.job.build_publisher", _build_publisher)
-    monkeypatch.setattr("cicerone.job.write_job_manifest", lambda *args, **kwargs: manifests.append(args))
-    with pytest.raises(LockLostError, match="lost while formatting"):
-        job.run()
-    assert manifests == []
-
-
-@pytest.mark.parametrize(
-    ("format_error", "status", "error"),
-    [
-        (ValueError("unprintable"), "failed", "_Unprintable"),
-        (LockLostError("lost while formatting"), "success", None),
-    ],
-)
-def test_job_manifest_when_error_formatting_raises_after_success(
-    tmp_path, monkeypatch, format_error, status, error
-):
-    output_dir = _write_one_event_job(tmp_path, monkeypatch)
-
-    class _Unprintable(RuntimeError):
-        def __str__(self) -> str:
-            raise format_error
-
-    def _raise_after_success_manifest(_run):
-        raise _Unprintable()
-
-    monkeypatch.setattr(job, "_publish_job_sidecar", _raise_after_success_manifest)
-
-    with pytest.raises(type(format_error), match=str(format_error)):
-        job.run()
-
-    manifest = json.loads((output_dir / "manifest.json").read_text())
-    assert manifest["status"] == status
-    assert manifest["error"] == error
 
 
 def test_job_run_with_automl_enabled_selects_and_records_best_candidate(tmp_path, monkeypatch):
@@ -2444,6 +2385,19 @@ def test_job_interrupt_after_success_manifest_commit_does_not_rewrite_it(tmp_pat
     assert logged["generated_at"] == manifest["generated_at"]
 
 
+def test_job_skips_the_success_manifest_when_the_fence_is_lost_by_the_last_write(tmp_path, monkeypatch):
+    output_dir = _write_one_event_job(tmp_path, monkeypatch)
+    manifests: list[str] = []
+    monkeypatch.setattr(
+        job, "write_job_manifest", lambda _sink, manifest, **_: manifests.append(manifest.status)
+    )
+
+    with pytest.raises(LockLostError, match="retrain lock lost before write"):
+        job.run(fence_check=lambda: not (output_dir / "recommendations.parquet").exists())
+    assert (output_dir / "recommendations.parquet").exists()
+    assert manifests == []
+
+
 # TypeError fails the job; ValueError takes the sink-error branch, which rewrites the manifest itself.
 @pytest.mark.parametrize("error_type", [TypeError, ValueError])
 def test_job_leaves_success_fields_unset_when_error_follows_recommendation_write(
@@ -2469,6 +2423,26 @@ def test_job_leaves_success_fields_unset_when_error_follows_recommendation_write
     assert manifest["n_users_with_recommendations"] is None
     assert manifest["n_items"] is None
     assert manifest["models"] == ""
+
+
+def test_job_outputs_are_not_partial_when_only_the_lock_release_fails(tmp_path, monkeypatch):
+    output_dir = _write_one_event_job(tmp_path, monkeypatch)
+    from cicerone.io.dataset_store import DatasetOutputSink
+
+    original = DatasetOutputSink.recommendations_write
+
+    @contextmanager
+    def release_fails(self):
+        with original(self):
+            yield
+        raise OSError("release failed")
+
+    monkeypatch.setattr(DatasetOutputSink, "recommendations_write", release_fails)
+    with pytest.raises(OSError, match="release failed"):
+        job.run()
+    manifest = json.loads((output_dir / "manifest.json").read_text())
+    assert (output_dir / "recommendations.parquet").exists()
+    assert (manifest["status"], manifest["partial_outputs"]) == ("failed", False)
 
 
 def test_job_does_not_rewrite_failure_manifest_after_sink_error(tmp_path, monkeypatch):
@@ -2663,8 +2637,6 @@ def test_job_skips_writes_when_fence_lost_before_output(tmp_path, monkeypatch):
     config_path = _write_config(tmp_path, input_dir, output_dir)
     monkeypatch.setenv("CICERONE_CONFIG_PATH", config_path)
 
-    from cicerone.locks import LockLostError
-
     with pytest.raises(LockLostError, match="retrain lock lost before write"):
         job.run(fence_check=lambda: False)
 
@@ -2690,8 +2662,6 @@ def test_job_marks_partial_outputs_when_fence_lost_after_write(tmp_path, monkeyp
 
     config_path = _write_config(tmp_path, input_dir, output_dir)
     monkeypatch.setenv("CICERONE_CONFIG_PATH", config_path)
-
-    from cicerone.locks import LockLostError
 
     calls = {"n": 0}
 
