@@ -16,9 +16,9 @@ Purchase From A Custom Source Is Applied And Acked
     Start Serve With Events Runtime
     Dashboard Should Show No Incremental Flushes
     Queue Custom Source Purchase    ${LIVE_USER}    ${LIVE_ITEM}    custom-1
-    Custom Source Should Have Acked
+    Custom Source Should Have Acked Nothing
     Flush Events Worker Once
-    Custom Source Should Have Acked    custom-1
+    Custom Source Should Have Acked After The Write    custom-1    ${LIVE_USER}    ${LIVE_ITEM}
     Serve Should Return Incremental Item    ${LIVE_USER}    ${LIVE_ITEM}    i3    i4
     Serve Should Hide Consumed Items    ${LIVE_USER}    ${LIVE_ITEM}    still_served=i1
     Dashboard Should Show Incremental Flush    1

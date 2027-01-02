@@ -490,11 +490,18 @@ class CiceroneSystemLibrary:
     def register_custom_event_source(self, kind: str) -> None:
         """Register a source the way user code does, before the settings are loaded."""
 
-        def build(options: Any) -> CustomSource:
-            self.custom_source = CustomSource(options)
-            return self.custom_source
+        suite = self
 
-        register_event_source(kind, build)
+        class Source(CustomSource):
+            def __init__(self, options: Any) -> None:
+                super().__init__(options)
+                suite.custom_source = self
+
+            def ack(self, event_ids: Any) -> list[str]:
+                self.stored_at_ack = pd.read_parquet(suite.output_path / "recommendations.parquet")
+                return super().ack(event_ids)
+
+        register_event_source(kind, Source)
 
     def queue_custom_source_purchase(self, user_id: str, item_id: str, event_id: str) -> None:
         purchase = event_payload(
@@ -502,8 +509,14 @@ class CiceroneSystemLibrary:
         )
         self.custom_source.pending.append(normalize_event(purchase))
 
-    def custom_source_should_have_acked(self, *event_ids: str) -> None:
-        assert self.custom_source.acked == list(event_ids)
+    def custom_source_should_have_acked_nothing(self) -> None:
+        assert self.custom_source.acked == []
+
+    def custom_source_should_have_acked_after_the_write(
+        self, event_id: str, user_id: str, item_id: str
+    ) -> None:
+        assert self.custom_source.acked == [event_id]
+        assert _has_row(self.custom_source.stored_at_ack, user_id=user_id, item_id=item_id)
 
     def flush_events_worker_once(self) -> None:
         worker = self.events_app.state.events_worker if self.events_app is not None else None
