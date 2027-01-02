@@ -22,6 +22,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from support.artifact import recommend_from_loaded
 from support.dates import RECENT_DAY
+from support.events import CustomSource, event_payload
 from support.postgres_defaults import resolve_test_database_url
 from support.system_db import OUTPUT_DB_TABLES, postgres_ready, reset_schema, seed_catalog
 from support.system_spec import (
@@ -50,6 +51,8 @@ from cicerone.artifact import (
 )
 from cicerone.blending import COLD_START_USER_ID
 from cicerone.config import load_settings
+from cicerone.events.normalize import normalize_event
+from cicerone.events.registry import register_event_source
 from cicerone.events.updater_merge import INCREMENTAL_SOURCE
 from cicerone.events.worker import EventWorker
 from cicerone.feature_config import load_feature_config
@@ -107,6 +110,7 @@ class CiceroneSystemLibrary:
         self.events_app: Any = None
         self.events_serve: TestClient | None = None
         self.cold_items: list[dict[str, Any]] | None = None
+        self.custom_source: Any = None
 
     # -- environment ---------------------------------------------------
     def _resolve_database_url(self) -> str | None:
@@ -131,18 +135,16 @@ class CiceroneSystemLibrary:
         reset_schema(self.engine)
 
     # -- setup -----------------------------------------------------------
-    def set_up_postgres_system(self, events_webhook: bool = False) -> None:
+    def set_up_postgres_system(self, events_kind: str = "") -> None:
         """Fresh schema + Postgres catalog in and out; skips without a test DB."""
         self._seed_fresh_postgres()
         root = Path(tempfile.mkdtemp(prefix="cicerone-robot-db-"))
         self.config_path = write_system_config(
-            root / "cicerone.toml", database_url=self.database_url, events_webhook=events_webhook
+            root / "cicerone.toml", database_url=self.database_url, events_kind=events_kind
         )
         self.run_system_job_again("system-spec")
 
-    def seed_and_train_dataset_system(
-        self, triggered_by: str = "system-spec", events_webhook: bool = False
-    ) -> None:
+    def seed_and_train_dataset_system(self, triggered_by: str = "system-spec", events_kind: str = "") -> None:
         root = Path(tempfile.mkdtemp(prefix="cicerone-robot-dataset-"))
         self.input_path = root / "in"
         self.output_path = root / "out"
@@ -154,7 +156,7 @@ class CiceroneSystemLibrary:
             kind="dataset",
             input_path=self.input_path,
             output_path=self.output_path,
-            events_webhook=events_webhook,
+            events_kind=events_kind,
         )
         self.run_system_job_again(triggered_by)
 
@@ -485,6 +487,37 @@ class CiceroneSystemLibrary:
         assert response.json()["accepted"] == 1
         assert response.json()["event_ids"] == [event_id]
 
+    def register_custom_event_source(self, kind: str) -> None:
+        """Register a source the way user code does, before the settings are loaded."""
+
+        suite = self
+
+        class Source(CustomSource):
+            def __init__(self, options: Any) -> None:
+                super().__init__(options)
+                suite.custom_source = self
+
+            def ack(self, event_ids: Any) -> list[str]:
+                self.stored_at_ack = pd.read_parquet(suite.output_path / "recommendations.parquet")
+                return super().ack(event_ids)
+
+        register_event_source(kind, Source)
+
+    def queue_custom_source_purchase(self, user_id: str, item_id: str, event_id: str) -> None:
+        purchase = event_payload(
+            user_id=user_id, item_id=item_id, event_id=event_id, occurred_at=f"{RECENT_DAY}T12:00:00Z"
+        )
+        self.custom_source.pending.append(normalize_event(purchase))
+
+    def custom_source_should_have_acked_nothing(self) -> None:
+        assert self.custom_source.acked == []
+
+    def custom_source_should_have_acked_after_the_write(
+        self, event_id: str, user_id: str, item_id: str
+    ) -> None:
+        assert self.custom_source.acked == [event_id]
+        assert _has_row(self.custom_source.stored_at_ack, user_id=user_id, item_id=item_id)
+
     def flush_events_worker_once(self) -> None:
         worker = self.events_app.state.events_worker if self.events_app is not None else None
         assert worker is not None
@@ -521,13 +554,13 @@ class CiceroneSystemLibrary:
         response = self._dashboard().get("/dashboard", auth=DASHBOARD_AUTH)
         assert response.status_code == 200
         assert "Incremental events" in response.text
-        assert "Source: webhook" in response.text
+        assert f"Source: {self.settings.events.kind}" in response.text
         assert "No incremental flushes recorded in recent manifests yet." in response.text
 
     def dashboard_should_show_incremental_flush(self, applied: int) -> None:
         response = self._dashboard().get("/dashboard", auth=DASHBOARD_AUTH)
         assert response.status_code == 200
-        assert "Source: webhook" in response.text
+        assert f"Source: {self.settings.events.kind}" in response.text
         assert "No incremental flushes recorded in recent manifests yet." not in response.text
         assert re.search(rf"Events applied</dt>\s*<dd>{int(applied)}</dd>", response.text)
         assert "success" in response.text

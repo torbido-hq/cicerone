@@ -9,7 +9,7 @@ Documentation       Webhook POST /events write-through on Postgres output.
 ...                 Requires a test DB URL via TEST_DATABASE_URL or
 ...                 POSTGRES_TEST_HOST (see CONTRIBUTING.md).
 Library             libraries/CiceroneSystemLibrary.py
-Suite Setup         Set Up Postgres System    events_webhook=${True}
+Suite Setup         Set Up Postgres System    events_kind=webhook
 Suite Teardown      Tear Down Postgres Events System
 
 *** Variables ***

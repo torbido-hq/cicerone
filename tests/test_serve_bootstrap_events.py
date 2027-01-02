@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-from support.events import event_payload
+from support.events import CustomSource, event_payload
 from support.settings import local_output
 from support.waits import wait_until
 
@@ -426,7 +426,6 @@ def test_start_events_runtime_connects_source(tmp_path, feature_config: FeatureC
             return ()
 
         def health(self):
-            from cicerone.events.base import EventSourceHealth
 
             return EventSourceHealth(connected=connected["n"] > 0, lag=0)
 
@@ -916,34 +915,19 @@ def test_registered_custom_source_needs_only_the_required_members(
 ):
     """A source registered from user code: duck-typed, optional members missing or not callable."""
     monkeypatch.setattr(registry, "_EVENT_SOURCES", dict(registry._EVENT_SOURCES))
-    acked: list[str] = []
+    built: list[CustomSource] = []
 
-    class CustomSource:
+    class WithExtras(CustomSource):
         heartbeat = "not callable"
 
         def __init__(self, options) -> None:  # type: ignore[no-untyped-def]
+            super().__init__(options)
             self.pending = [normalize_event(event_payload(item_id=options["item"]))]
-
-        def connect(self) -> None:
-            return None
-
-        def poll(self, max_events: int = 100):  # type: ignore[no-untyped-def]
-            events, self.pending = self.pending[:max_events], self.pending[max_events:]
-            return events
-
-        def ack(self, event_ids):  # type: ignore[no-untyped-def]
-            acked.extend(event_ids)
-            return list(event_ids)
-
-        def nack(self, events):  # type: ignore[no-untyped-def]
-            return list(events)
-
-        def health(self) -> EventSourceHealth:
-            return EventSourceHealth(connected=True)
+            built.append(self)
 
     for name, value in extra.items():
-        setattr(CustomSource, name, value)
-    registry.register_event_source("custom", CustomSource)
+        setattr(WithExtras, name, value)
+    registry.register_event_source("custom", WithExtras)
     events = load_events_settings(
         {
             "enabled": True,
@@ -962,7 +946,7 @@ def test_registered_custom_source_needs_only_the_required_members(
         reader=_Reader(),
     )
     try:
-        assert wait_until(lambda: acked == ["e1"])
+        assert wait_until(lambda: [source.acked for source in built] == [["e1"]])
     finally:
         runtime.stop()
     stored = pd.read_parquet(out / "recommendations.parquet")

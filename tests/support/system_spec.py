@@ -132,7 +132,7 @@ def write_system_config(
     output_path: Path | str | None = None,
     feature_config_path: Path | str = REPO_FEATURES_CONFIG,
     serve_token: str = SYSTEM_SERVE_TOKEN,
-    events_webhook: bool = False,
+    events_kind: str = "",
     models: Sequence[str] = ("collaborative", "popular"),
     extra_toml: str = "",
 ) -> Path:
@@ -149,11 +149,11 @@ def write_system_config(
         path=output_path,
     )
     events_block = ""
-    if events_webhook:
-        events_block = """
+    if events_kind:
+        events_block = f"""
         [events]
         enabled = true
-        kind = "webhook"
+        kind = "{events_kind}"
 
         [events.incremental]
         batch_size = 1
