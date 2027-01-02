@@ -1,4 +1,4 @@
-"""kind → EventSource factory (internal; no external entry-points)."""
+"""kind → EventSource factory."""
 
 from __future__ import annotations
 
@@ -49,6 +49,14 @@ _EVENT_SOURCES: dict[str, _EventSourceFactory] = {
     "s3": _s3_source,
     "webhook": WebhookEventSource,
 }
+
+
+def register_event_source(kind: str, factory: _EventSourceFactory) -> None:
+    """Add a custom source. Call it before settings are loaded, which checks ``events.kind``."""
+    key = kind.lower()
+    if key in _EVENT_SOURCES:
+        raise ValueError(f"Event source kind already registered: {key!r}")
+    _EVENT_SOURCES[key] = factory
 
 
 def registered_event_source_kinds() -> tuple[str, ...]:

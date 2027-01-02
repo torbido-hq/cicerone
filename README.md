@@ -674,7 +674,9 @@ manifest on every read.
 
 `items_snapshot` / `recommendation_items`: optional copy of the items frame
 written next to recommendations so serve mode can apply `?category=` and
-`exclude_unavailable` without reading the input store. Consumed-item hide
+`exclude_unavailable` without reading the input store. When the catalog gains
+a column, the job recreates the `recommendation_items` table, so indexes you
+added to it by hand are lost, and on Postgres its grants too. Consumed-item hide
 (`[serve].exclude_consumed`, default on) does read `[input]` history. If that
 read fails, serve still answers and may include consumed items; alert on
 `cicerone_consumed_history_failures_total`. On a database `[input]`, the batch

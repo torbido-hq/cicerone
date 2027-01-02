@@ -27,11 +27,12 @@ Job Round-Trips Recommendations Manifest And Artifact
 Serve Reads Job Output Over HTTP
     [Documentation]    /recommendations matches the reader, with category/availability
     ...                filters and cold-start fallback for an unknown user.
-    Serve Should Return Recommendations For User    u1
+    Serve Should Return Recommendations For User    u1    ?exclude_consumed=false
     Serve Should Return Recommendations For User    u4
     Serve Should Fallback For Unknown User
     Serve Should Support Category Filter    u1    beer    i1    i2
     Serve Should Support Exclude Unavailable    u1    i3    i4
+    Serve Should Hide Consumed Items    u1    i1    i2
 
 Dashboard HTTP Matches Serve
     [Documentation]    Dashboard status page and per-user lookup mirror what serve returns.

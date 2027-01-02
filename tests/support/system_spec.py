@@ -7,7 +7,6 @@ scenario modules stay focused on the journeys.
 from __future__ import annotations
 
 import json
-import logging
 import os
 from collections.abc import Sequence
 from pathlib import Path
@@ -17,12 +16,10 @@ import pandas as pd
 
 from cicerone import job
 from cicerone.artifact import ARTIFACT_FILENAME
-from cicerone.failure_cleanup import cleanup_after_failure
 from cicerone.io.recommendation_reader_common import ITEMS_SNAPSHOT_FILENAME
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REPO_FEATURES_CONFIG = REPO_ROOT / "config" / "features.toml"
-logger = logging.getLogger(__name__)
 
 SYSTEM_SERVE_TOKEN = "system-spec-secret"
 SYSTEM_DASHBOARD_USER = "alice"
@@ -241,33 +238,11 @@ def dashboard_users(
 
 
 def mount_serve_app(settings: Any):
-    from cicerone.io.factory import build_manifest_reader, build_recommendation_reader
-    from cicerone.serve import create_app
-    from cicerone.serve.bootstrap_events import start_events_runtime
-    from cicerone.serve.item_filters import configure_reader_item_filters, load_optional_feature_config
+    from cicerone.serve.app import build_serve_runtime
 
-    reader = build_recommendation_reader(settings.output)
-    feature_config = load_optional_feature_config(settings)
-    configure_reader_item_filters(settings, reader, feature_config)
-    events_runtime = start_events_runtime(
-        settings,
-        feature_config=feature_config,
-        reader=reader,
-    )
-    try:
-        app = create_app(
-            settings,
-            reader,
-            manifest_reader=build_manifest_reader(settings.output),
-            feature_config=feature_config,
-            event_source=events_runtime.webhook_source,
-            events_worker=events_runtime.worker,
-        )
-    except BaseException:
-        cleanup_after_failure(events_runtime.stop, "Failed to stop the events runtime after an error", logger)
-        raise
-    app.state.events_runtime = events_runtime
-    return app
+    runtime = build_serve_runtime(settings)
+    runtime.app.state.events_runtime = runtime.events
+    return runtime.app
 
 
 def mount_dashboard_app(

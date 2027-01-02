@@ -8,6 +8,7 @@ import time
 from collections.abc import AsyncIterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache, partial
 from typing import Any
@@ -61,7 +62,7 @@ from cicerone.metrics import (
 )
 from cicerone.reasons import parse_reasons
 from cicerone.refreshed_value import RefreshedValue
-from cicerone.serve.bootstrap_events import start_events_runtime
+from cicerone.serve.bootstrap_events import EventsRuntime, start_events_runtime
 from cicerone.serve.catalog_routes import attach_catalog_events_openapi, mount_catalog_routes
 from cicerone.serve.code_samples import (
     HEALTH_PATH,
@@ -676,7 +677,16 @@ def create_app(
     return app
 
 
-def main() -> None:
+@dataclass(frozen=True)
+class ServeRuntime:
+    app: FastAPI
+    reader: RecommendationReader
+    surfaces: SurfacesReader
+    events: EventsRuntime
+
+
+def build_serve_runtime(settings: Settings) -> ServeRuntime:
+    """The serve app on the configured stores, with its events runtime started."""
     from cicerone.io.factory import (
         build_catalog_store,
         build_input_source,
@@ -684,10 +694,6 @@ def main() -> None:
         build_recommendation_reader,
         build_surfaces_reader,
     )
-
-    settings = load_settings()
-    if settings.mode != "serve":
-        raise RuntimeError(f"job.mode is {settings.mode!r}; cicerone serve requires mode = 'serve'")
 
     reader = build_recommendation_reader(settings.output)
     manifest_reader = build_manifest_reader(settings.output)
@@ -728,16 +734,26 @@ def main() -> None:
         surfaces=surfaces,
         consumed=overlay,
     )
+    return ServeRuntime(app, reader, surfaces, events_runtime)
+
+
+def main() -> None:
+    settings = load_settings()
+    if settings.mode != "serve":
+        raise RuntimeError(f"job.mode is {settings.mode!r}; cicerone serve requires mode = 'serve'")
+
+    runtime = build_serve_runtime(settings)
+    app = runtime.app
     _start_refresh_loop(
-        reader,
+        runtime.reader,
         settings.serve.refresh_interval_seconds,
         generated_at_cache=app.state.generated_at_cache,
-        surfaces=surfaces,
+        surfaces=runtime.surfaces,
         overlay_cache=app.state.assignment_overlay_cache,
     )
     try:
         uvicorn.run(app, host=settings.serve.host, port=settings.serve.port)
     except BaseException:
-        cleanup_after_failure(events_runtime.stop, "Event runtime stop after a serve error failed", logger)
+        cleanup_after_failure(runtime.events.stop, "Event runtime stop after a serve error failed", logger)
         raise
-    events_runtime.stop()
+    runtime.events.stop()
