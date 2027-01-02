@@ -47,7 +47,7 @@ _MAX_ERROR_LENGTH = 500
 
 
 def truncate_job_error(exc: BaseException) -> str:
-    error_message = str(exc)
+    error_message = str(exc) or type(exc).__name__
     if len(error_message) > _MAX_ERROR_LENGTH:
         return error_message[:_MAX_ERROR_LENGTH] + "... (truncated)"
     return error_message

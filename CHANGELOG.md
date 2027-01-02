@@ -85,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- When writing outputs or track data fails with an error that has no message,
+  such as a timeout, the run's manifest names the error type. Its `error` was
+  empty.
 - A RabbitMQ `amqp_url` with bad query options (`?tcp_options=5`) is reported as
   a `ConfigError` by publish and events. On publish after an incremental write,
   some of these errors stopped the events worker.

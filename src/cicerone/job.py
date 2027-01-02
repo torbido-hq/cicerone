@@ -767,7 +767,7 @@ def _record_run_failure(run: JobRun, exc: BaseException) -> None:
         run.written.manifest_written = False
         run.replace_success_manifest = True
     run.manifest.error = type(exc).__name__
-    run.manifest.error = truncate_job_error(exc) or run.manifest.error
+    run.manifest.error = truncate_job_error(exc)
 
 
 def _run_job(settings: Settings, triggered_by: str, fence_check: Callable[[], bool] | None) -> None:
