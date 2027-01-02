@@ -1298,7 +1298,7 @@ def test_quality_deltas_without_any_timestamp_use_the_run_before_last(tmp_path):
     TrackStore(settings.output).write_eval({"served_eval": _served({"NDCG@10": 0.4}, generated_at="")})
     history = [
         {"status": "success", "generated_at": stamp, "served_eval": _served({"NDCG@10": ndcg})}
-        for stamp, ndcg in (("2026-09-08T12:00:00+00:00", 0.4), ("2026-09-07T12:00:00+00:00", 0.3))
+        for stamp, ndcg in (("2026-09-08T12:00:00+00:00", 0.35), ("2026-09-07T12:00:00+00:00", 0.3))
     ]
     assert quality_context(settings, _manifest(history))["quality_deltas"]["ndcg"] == "+0.1000"
 
@@ -1344,7 +1344,7 @@ def test_quality_deltas_include_diversity():
         None,
         _served_report({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2}),
         [
-            {"served_eval": _served_report({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2})},
+            {"served_eval": _served_report({"IntraListDiversity@10": 0.35, "Serendipity@10": 0.1})},
             {"served_eval": _served_report({"IntraListDiversity@10": 0.3, "Serendipity@10": 0.2})},
         ],
         track_live=False,
