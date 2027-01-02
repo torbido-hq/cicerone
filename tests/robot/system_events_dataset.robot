@@ -5,7 +5,7 @@ Documentation       Webhook POST /events write-through on local parquet
 ...                 which serve, recommendations.parquet and the dashboard
 ...                 incremental panel show it. No live database required.
 Library             libraries/CiceroneSystemLibrary.py
-Suite Setup         Seed And Train Dataset System    events_webhook=${True}
+Suite Setup         Seed And Train Dataset System    events_kind=webhook
 Suite Teardown      Stop Serve Events Runtime
 
 *** Variables ***

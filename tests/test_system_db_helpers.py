@@ -199,13 +199,13 @@ def test_write_system_config_dataset_keeps_input_and_output_trees_apart(tmp_path
     assert raw["input"]["options"]["path"] != raw["output"]["options"]["path"]
 
 
-def test_write_system_config_events_webhook_defaults(tmp_path) -> None:
+def test_write_system_config_events_defaults(tmp_path) -> None:
     import tomllib
 
     path = write_system_config(
         tmp_path / "cicerone.toml",
         database_url="postgresql://example/cicerone_test",
-        events_webhook=True,
+        events_kind="webhook",
     )
     raw = tomllib.loads(path.read_text())
     assert raw["events"]["enabled"] is True

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from cicerone.config import IOSettings, make_settings
-from cicerone.events.base import NormalizedEvent
+from cicerone.events.base import EventSourceHealth, NormalizedEvent
 from cicerone.events.online_result import OnlineRefreshResult
 from cicerone.events.updater import IncrementalUpdater
 from cicerone.events.webhook import WebhookEventSource
@@ -29,6 +29,32 @@ class FakeOnline:
 
     def invalidate(self) -> None:
         return None
+
+
+class CustomSource:
+    """What user code registers: duck-typed, with only the members a source must have."""
+
+    def __init__(self, options: Mapping[str, Any]) -> None:
+        self.options = options
+        self.pending: list[NormalizedEvent] = []
+        self.acked: list[str] = []
+
+    def connect(self) -> None:
+        return None
+
+    def poll(self, max_events: int = 100) -> list[NormalizedEvent]:
+        events, self.pending = self.pending[:max_events], self.pending[max_events:]
+        return events
+
+    def ack(self, event_ids: Sequence[str]) -> list[str]:
+        self.acked.extend(event_ids)
+        return list(event_ids)
+
+    def nack(self, events: Sequence[NormalizedEvent]) -> list[NormalizedEvent]:
+        return list(events)
+
+    def health(self) -> EventSourceHealth:
+        return EventSourceHealth(connected=True)
 
 
 class BeatingSource(WebhookEventSource):
