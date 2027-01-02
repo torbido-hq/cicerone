@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Sequence
 
 import pandas as pd
@@ -11,40 +12,26 @@ import pandas as pd
 from cicerone.errors import OPTIONAL_STORE_READ_ERRORS
 from cicerone.events.consumed import ConsumedOverlay
 from cicerone.io.base import UserHistoryReader
+from cicerone.io.blob import is_storage_not_found
 from cicerone.io.recommendation_schema import ITEM_COLUMN, USER_COLUMN
+from cicerone.metrics import record_consumed_history_failure
 
 logger = logging.getLogger(__name__)
 
-_HISTORY_FAIL_LOCK = threading.Lock()
-_history_fail_logged = False
-_MISSING_S3_CODES = frozenset({"NoSuchKey", "404", "NotFound"})
+_FAILURE_LOG_SECONDS = 60.0
+_failure_log_lock = threading.Lock()
+_next_failure_log = 0.0
 
 
-def _missing_history(exc: BaseException) -> bool:
-    if isinstance(exc, FileNotFoundError):
-        return True
-    response = getattr(exc, "response", None)
-    if isinstance(response, dict):
-        return response.get("Error", {}).get("Code") in _MISSING_S3_CODES
-    return False
-
-
-def _log_history_failure(user_id: str) -> None:
-    global _history_fail_logged
-    with _HISTORY_FAIL_LOCK:
-        first = not _history_fail_logged
-        _history_fail_logged = True
-    if first:
-        logger.exception(
-            "Failed to read [input] history for user_id=%r; hide uses overlay only",
-            user_id,
-        )
-        return
-    logger.debug(
-        "Failed to read [input] history for user_id=%r; hide uses overlay only",
-        user_id,
-        exc_info=True,
-    )
+def _record_history_failure(user_id: str) -> None:
+    global _next_failure_log
+    record_consumed_history_failure()
+    with _failure_log_lock:
+        now = time.monotonic()
+        if now < _next_failure_log:
+            return
+        _next_failure_log = now + _FAILURE_LOG_SECONDS
+    logger.exception("Failed to read [input] history for user_id=%r; consumed items may be shown", user_id)
 
 
 def consumed_item_ids(
@@ -62,8 +49,8 @@ def consumed_item_ids(
     try:
         events = history.get_events_for_user(user_id, lookback)
     except OPTIONAL_STORE_READ_ERRORS as exc:
-        if not _missing_history(exc):
-            _log_history_failure(user_id)
+        if not is_storage_not_found(exc):
+            _record_history_failure(user_id)
         return ids
     if events.empty or ITEM_COLUMN not in events.columns:
         return ids
@@ -102,17 +89,17 @@ def _history_frames_for_users(
     try:
         return dict(history.get_events_for_users(user_ids, lookback))
     except OPTIONAL_STORE_READ_ERRORS as exc:
-        if _missing_history(exc):
+        if is_storage_not_found(exc):
             return {}
-        _log_history_failure(user_ids[0])
+        logger.debug("Bulk [input] history read failed; reading user by user", exc_info=True)
     frames: dict[str, pd.DataFrame] = {}
     for user_id in user_ids:
         try:
             frames[user_id] = history.get_events_for_user(user_id, lookback)
         except OPTIONAL_STORE_READ_ERRORS as exc:
-            if _missing_history(exc):
+            if is_storage_not_found(exc):
                 return frames
-            _log_history_failure(user_id)
+            _record_history_failure(user_id)
     return frames
 
 

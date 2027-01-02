@@ -85,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A failed `[input]` history read on serve, which lets consumed items through, is
+  counted in `cicerone_consumed_history_failures_total` and logged at most once
+  a minute. Only the first one since startup was logged.
 - When writing outputs or track data fails with an error that has no message,
   such as a timeout, the run's manifest names the error type. Its `error` was
   empty.

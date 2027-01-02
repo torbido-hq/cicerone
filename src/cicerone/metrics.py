@@ -64,6 +64,10 @@ EVENTS_SOURCE_LAG = Gauge(
     "cicerone_events_source_lag",
     "Event source backlog behind the consume cursor; -1 when unknown or events disabled",
 )
+CONSUMED_HISTORY_FAILURES_TOTAL = Counter(
+    "cicerone_consumed_history_failures_total",
+    "Failed [input] history reads; items the user already consumed may have been served",
+)
 EVENTS_FLUSH_TOTAL = Counter(
     "cicerone_events_flush_total",
     "Incremental micro-batch flush outcomes",
@@ -207,6 +211,10 @@ def record_events_flush(*, status: str, events: int = 0) -> None:
     if label == "success" and events > 0:
         EVENTS_FLUSH_EVENTS_TOTAL.inc(events)
         EVENTS_LAST_SUCCESS_TIMESTAMP_SECONDS.set(time.time())
+
+
+def record_consumed_history_failure() -> None:
+    CONSUMED_HISTORY_FAILURES_TOTAL.inc()
 
 
 def record_events_tick_error() -> None:

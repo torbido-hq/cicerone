@@ -48,7 +48,7 @@ from sqlalchemy.types import TypeEngine
 from cicerone.config.constants import DEFAULT_MAX_ARTIFACT_BYTES, MYSQL_KEY_CHARS
 from cicerone.io.applied_events import DEFAULT_APPLIED_EVENTS_TABLE, applied_cutoff, chunked
 from cicerone.io.base import manifest_newer
-from cicerone.io.db_errors import MISSING_TABLE_ERRORS, is_missing_column_error
+from cicerone.io.db_errors import MISSING_TABLE_ERRORS, is_missing_column_error, is_missing_table_error
 from cicerone.io.engines import (
     TEXT_KEY_TYPE,
     create_db_engine,
@@ -374,7 +374,12 @@ class DatabaseInputSource:
         try:
             frame = self._select_user_rows(query, table, user_id, limit=sql_limit, order_occurred_at=True)
         except MISSING_TABLE_ERRORS:
-            frame = self._select_user_rows(query, table, user_id, limit=sql_limit)
+            try:
+                frame = self._select_user_rows(query, table, user_id, limit=sql_limit)
+            except MISSING_TABLE_ERRORS as exc:
+                if is_missing_table_error(exc):
+                    return pd.DataFrame()
+                raise
         return newest_events(filter_rows_for_user(frame, user_id), limit)
 
     def get_events_for_users(self, user_ids: Sequence[str], limit: int) -> dict[str, pd.DataFrame]:
