@@ -27,7 +27,6 @@ from cicerone.events.worker import EventWorker
 from cicerone.experiment.assignment import AssignmentOverlay
 from cicerone.experiment.evaluate import exposure_row
 from cicerone.experiment.store import build_experiment_store
-from cicerone.failure_cleanup import cleanup_after_failure
 from cicerone.feature_config import FeatureConfig
 from cicerone.http_auth import optional_bearer_deps
 from cicerone.http_security import SecurityHeadersMiddleware, token_equals
@@ -411,23 +410,21 @@ def main() -> None:
     feature_config = load_optional_feature_config(settings)
     configure_reader_item_filters(settings, reader, feature_config)
     events_runtime = start_events_runtime(settings, feature_config=feature_config, reader=reader)
-    app = create_app(
-        settings,
-        reader,
-        manifest_reader=manifest_reader,
-        feature_config=feature_config,
-        event_source=events_runtime.webhook_source,
-        events_worker=events_runtime.worker,
-    )
-    _start_refresh_loop(
-        reader,
-        settings.serve.refresh_interval_seconds,
-        generated_at_cache=app.state.generated_at_cache,
-        overlay_cache=app.state.assignment_overlay_cache,
-    )
     try:
+        app = create_app(
+            settings,
+            reader,
+            manifest_reader=manifest_reader,
+            feature_config=feature_config,
+            event_source=events_runtime.webhook_source,
+            events_worker=events_runtime.worker,
+        )
+        _start_refresh_loop(
+            reader,
+            settings.serve.refresh_interval_seconds,
+            generated_at_cache=app.state.generated_at_cache,
+            overlay_cache=app.state.assignment_overlay_cache,
+        )
         uvicorn.run(app, host=settings.serve.host, port=settings.serve.port)
-    except BaseException:
-        cleanup_after_failure(events_runtime.stop, "Event runtime stop after a serve error failed", logger)
-        raise
-    events_runtime.stop()
+    finally:
+        events_runtime.stop()

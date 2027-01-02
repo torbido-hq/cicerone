@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 from support.events import event_payload
-from support.fakes import FakeReader
+from support.fakes import FakeReader, raising
 from support.settings import local_output
 from support.waits import wait_until
 
@@ -22,6 +23,7 @@ from cicerone.experiment.store import ExperimentStore, experiment_state
 from cicerone.feature_config import EligibilityRule, FeatureConfig
 from cicerone.publish import PublishError
 from cicerone.serve.bootstrap_events import (
+    EventsRuntime,
     _assign_incremental_variant,
     _input_users_provider,
     start_events_runtime,
@@ -606,13 +608,16 @@ def test_start_events_runtime_closes_publisher_on_startup_error(tmp_path, featur
     assert pub.closed == 1
 
 
-def test_startup_error_survives_publisher_close_failure(tmp_path, feature_config: FeatureConfig):
+@pytest.mark.parametrize("error", [RuntimeError("start fail"), KeyboardInterrupt("start fail")])
+def test_startup_error_survives_publisher_close_failure(
+    tmp_path, feature_config: FeatureConfig, error: BaseException
+):
     out = tmp_path / "out"
     out.mkdir()
     pd.DataFrame(
         [{"user_id": "u1", "item_id": "i0", "rank": 1, "score": 1.0, "source": "personalized"}]
     ).to_parquet(out / "recommendations.parquet", index=False)
-    pub = _Pub(RuntimeError("close failed"))
+    pub = _Pub(PublishError("close failed"))
 
     from cicerone.events.worker import EventWorker
     from cicerone.serve import bootstrap_events as bootstrap
@@ -621,12 +626,12 @@ def test_startup_error_survives_publisher_close_failure(tmp_path, feature_config
     original_start = EventWorker.start
 
     def _boom(self) -> None:
-        raise RuntimeError("start fail")
+        raise error
 
     bootstrap.build_publisher = lambda _settings: pub  # type: ignore[assignment]
     EventWorker.start = _boom  # type: ignore[method-assign]
     try:
-        with pytest.raises(RuntimeError, match="start fail"):
+        with pytest.raises(type(error), match="start fail"):
             start_events_runtime(
                 make_settings(
                     output=IOSettings(kind="dataset", options={"storage_backend": "local", "path": str(out)}),
@@ -647,7 +652,7 @@ def test_startup_error_survives_publisher_close_failure(tmp_path, feature_config
     assert pub.closed == 1
 
 
-def test_startup_error_survives_worker_stop_failure(tmp_path, feature_config: FeatureConfig):
+def test_startup_error_is_chained_to_a_worker_stop_failure(tmp_path, feature_config: FeatureConfig):
     out = tmp_path / "out"
     out.mkdir()
     pd.DataFrame(
@@ -671,7 +676,7 @@ def test_startup_error_survives_worker_stop_failure(tmp_path, feature_config: Fe
     EventWorker.start = _boom_start  # type: ignore[method-assign]
     EventWorker.stop = _boom_stop  # type: ignore[method-assign]
     try:
-        with pytest.raises(RuntimeError, match="start fail"):
+        with pytest.raises(RuntimeError, match="stop fail") as caught:
             start_events_runtime(
                 make_settings(
                     output=IOSettings(kind="dataset", options={"storage_backend": "local", "path": str(out)}),
@@ -690,6 +695,15 @@ def test_startup_error_survives_worker_stop_failure(tmp_path, feature_config: Fe
         EventWorker.start = original_start  # type: ignore[method-assign]
         EventWorker.stop = original_stop  # type: ignore[method-assign]
     assert stopped["n"] == 1
+    assert str(caught.value.__context__) == "start fail"
+
+
+def test_unexpected_publisher_close_error_is_chained_to_the_worker_stop_error():
+    worker = SimpleNamespace(stop=raising(RuntimeError("stop fail")))
+    runtime = EventsRuntime(webhook_source=None, worker=worker, publisher=_Pub(TypeError("close bug")))  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="close bug") as caught:
+        runtime.stop()
+    assert str(caught.value.__context__) == "stop fail"
 
 
 def test_publisher_close_does_not_replace_worker_stop_error(tmp_path, feature_config: FeatureConfig):
@@ -698,7 +712,7 @@ def test_publisher_close_does_not_replace_worker_stop_error(tmp_path, feature_co
     pd.DataFrame(
         [{"user_id": "u1", "item_id": "i0", "rank": 1, "score": 1.0, "source": "personalized"}]
     ).to_parquet(out / "recommendations.parquet", index=False)
-    pub = _Pub(RuntimeError("close failed"))
+    pub = _Pub(PublishError("close failed"))
 
     from cicerone.serve import bootstrap_events as bootstrap
 
