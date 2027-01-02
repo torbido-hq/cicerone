@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from itertools import pairwise
@@ -38,6 +40,9 @@ from cicerone.track.store_common import iso_utc, lookback_since
 logger = logging.getLogger(__name__)
 _CATALOG_PREFIXES = ("CatalogCoverage", "MeanInvUserFreq", "AvgRecPopularity")
 _DIVERSITY_PREFIXES = ("IntraListDiversity", "Serendipity")
+_TRACK_REC_COLUMNS = (USER_COLUMN, ITEM_COLUMN, SOURCE_COLUMN, VARIANT_COLUMN, "generated_at")
+_TRACK_EVAL = TypeAdapter(TrackEvalReport)
+_SERVED_EVAL = TypeAdapter(ServedEvalReport)
 # Replay metrics compared with the previous run.
 _DELTA_PREFIXES = {
     "ndcg": "NDCG",
@@ -47,10 +52,41 @@ _DELTA_PREFIXES = {
     "ild": "IntraListDiversity",
     "serendipity": "Serendipity",
 }
-_TRACK_REC_COLUMNS = (USER_COLUMN, ITEM_COLUMN, SOURCE_COLUMN, VARIANT_COLUMN, "generated_at")
-_TRACK_EVAL = TypeAdapter(TrackEvalReport)
-_SERVED_EVAL = TypeAdapter(ServedEvalReport)
 T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class EvalReport:
+    """One job's scores, from the stored report or from its manifest."""
+
+    generated_at: str | None = None
+    track_eval: TrackEvalReport | None = None
+    served_eval: ServedEvalReport | None = None
+
+    @property
+    def served_at(self) -> str | None:
+        return iso_utc(self.served_eval.generated_at) if self.served_eval else None
+
+    @property
+    def stamp(self) -> str | None:
+        return self.generated_at or self.served_at
+
+    @property
+    def ctr(self) -> float | None:
+        return self.track_eval.overall.ctr if self.track_eval else None
+
+    @property
+    def cvr_click(self) -> float | None:
+        return self.track_eval.overall.cvr_click if self.track_eval else None
+
+
+def _parse_report(raw: Mapping[str, Any]) -> EvalReport:
+    return EvalReport(
+        # A manifest table made by hand can hold a datetime.
+        generated_at=iso_utc(raw.get("generated_at")),
+        track_eval=_parse_section(_TRACK_EVAL, raw.get("track_eval")),
+        served_eval=_parse_section(_SERVED_EVAL, raw.get("served_eval")),
+    )
 
 
 def _parse_section(adapter: TypeAdapter[T], raw: Any) -> T | None:
@@ -66,37 +102,22 @@ def _parse_section(adapter: TypeAdapter[T], raw: Any) -> T | None:
 
 def quality_context(settings: Settings, reader: ManifestReader | None = None) -> dict[str, Any]:
     store = open_track_store(settings)
-    report: dict[str, Any] | None = None
+    report = EvalReport()
     error: str | None = None
     try:
-        report = store.read_eval()
+        report = _parse_report(store.read_eval() or {})
     except OPTIONAL_IO_ERRORS as exc:
         log_caught("Failed to read track eval report", exc, log=logger)
         error = "Could not load quality metrics."
-    track_eval = None
-    served_eval = None
-    if isinstance(report, dict):
-        track_eval = _parse_section(_TRACK_EVAL, report.get("track_eval"))
-        served_eval = _parse_section(_SERVED_EVAL, report.get("served_eval"))
-    used_live_track = False
+    track_eval, served_eval = report.track_eval, report.served_eval
+    track_live = False
     if track_eval is None and settings.track.enabled:
         track_eval = _live_track_eval(settings, store)
-        used_live_track = track_eval is not None
-        if used_live_track:
+        track_live = track_eval is not None
+        if track_live:
             error = None
-    empty_track = (not settings.track.enabled) or _no_impressions(track_eval)
-    track_as_of = None
-    track_live = used_live_track
-    if not used_live_track:
-        if isinstance(report, dict):
-            raw_as_of = report.get("generated_at")
-            if isinstance(raw_as_of, str) and raw_as_of:
-                track_as_of = raw_as_of
-        if track_as_of is None and served_eval is not None:
-            track_as_of = served_eval.generated_at or None
     ranking_metrics, catalog_metrics, diversity_metrics = _split_replay_metrics(served_eval)
-    recent_runs: list[dict[str, Any]] = []
-    history_single = False
+    recent_runs: list[EvalReport] = []
     if reader is not None:
         history = try_load(
             "read manifests for Quality history",
@@ -105,11 +126,7 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
             log=logger,
             errors=OPTIONAL_STORE_READ_ERRORS,
         )
-        recent_runs = _quality_history(history)
-        history_single = len(recent_runs) == 1 and settings.output.kind == "dataset"
-    current_stamp = iso_utc(report.get("generated_at")) if isinstance(report, dict) else None
-    if current_stamp is None:
-        current_stamp = iso_utc(served_eval.generated_at) if served_eval else None
+        recent_runs = _scored_runs(history)
     return {
         "track_enabled": settings.track.enabled,
         "eval_enabled": settings.eval.enabled,
@@ -119,21 +136,17 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
         "ranking_metrics": ranking_metrics,
         "catalog_metrics": catalog_metrics,
         "diversity_metrics": diversity_metrics,
-        "track_as_of": track_as_of,
+        "track_as_of": None if track_live else report.stamp,
         "track_live": track_live,
         "replay_metric_names": _source_metric_names(served_eval),
         "quality_deltas": _quality_deltas(
-            track_eval,
-            served_eval,
-            recent_runs,
-            track_live=used_live_track,
-            current_stamp=current_stamp,
+            EvalReport(report.generated_at, track_eval, served_eval), recent_runs, track_live=track_live
         ),
-        "quality_history": recent_runs,
-        "quality_history_single": history_single,
+        "quality_history": [_history_row(run) for run in recent_runs],
+        "quality_history_single": len(recent_runs) == 1 and settings.output.kind == "dataset",
         "rank_curve_inverted": _rank_curve_inverted(track_eval, settings.track.min_impressions),
         "error": error,
-        "empty_track": empty_track,
+        "empty_track": (not settings.track.enabled) or _no_impressions(track_eval),
     }
 
 
@@ -172,34 +185,27 @@ def _metric_at_largest_k(
     return name, metrics[name]
 
 
-def _quality_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
-    for run in history:
-        if run.get("triggered_by") == "incremental":
-            continue
-        status = run.get("status")
-        if status not in (None, "success"):
-            continue
-        track_eval = _parse_section(_TRACK_EVAL, run.get("track_eval"))
-        served_eval = _parse_section(_SERVED_EVAL, run.get("served_eval"))
-        if track_eval is None and served_eval is None:
-            continue
-        ndcg_name, ndcg = _metric_at_largest_k(served_eval, "NDCG")
-        coverage_name, coverage = _metric_at_largest_k(served_eval, "CatalogCoverage")
-        rows.append(
-            {
-                "generated_at": run.get("generated_at"),
-                "track_eval": track_eval,
-                "served_eval": served_eval,
-                "ctr": track_eval.overall.ctr if track_eval else None,
-                "cvr_click": track_eval.overall.cvr_click if track_eval else None,
-                "ndcg": ndcg,
-                "ndcg_name": ndcg_name,
-                "coverage": coverage,
-                "coverage_name": coverage_name,
-            }
-        )
-    return rows
+def _scored_runs(history: list[dict[str, Any]]) -> list[EvalReport]:
+    runs = [
+        _parse_report(run)
+        for run in history
+        if run.get("triggered_by") != "incremental" and run.get("status") in (None, "success")
+    ]
+    return [run for run in runs if run.track_eval or run.served_eval]
+
+
+def _history_row(run: EvalReport) -> dict[str, Any]:
+    ndcg_name, ndcg = _metric_at_largest_k(run.served_eval, "NDCG")
+    coverage_name, coverage = _metric_at_largest_k(run.served_eval, "CatalogCoverage")
+    return {
+        "generated_at": run.generated_at,
+        "ctr": run.ctr,
+        "cvr_click": run.cvr_click,
+        "ndcg": ndcg,
+        "ndcg_name": ndcg_name,
+        "coverage": coverage,
+        "coverage_name": coverage_name,
+    }
 
 
 def _format_delta_rate(current: float | None, previous: float | None) -> str:
@@ -216,43 +222,32 @@ def _format_delta_metric(current: float | None, previous: float | None) -> str:
     return f"{'+' if delta > 0 else ''}{delta:.4f}"
 
 
-def _previous_run(
-    history: list[dict[str, Any]], served_eval: ServedEvalReport | None, *, current_stamp: str | None
-) -> dict[str, Any] | None:
-    """The newest run before the current report, which is usually in ``history`` itself."""
-    if current_stamp is None:
+def _previous_run(current: EvalReport, history: list[EvalReport]) -> EvalReport | None:
+    """The newest run before ``current``, which is usually in ``history`` itself."""
+    if current.stamp is None:
         return history[1] if len(history) > 1 else None
-    served_at = iso_utc(served_eval.generated_at) if served_eval else None
-    for row in history:
-        row_stamp = iso_utc(row.get("generated_at"))
-        if row_stamp and row_stamp > current_stamp:
+    for run in history:
+        if run.generated_at and run.generated_at > current.stamp:
             continue
-        if served_at and row["served_eval"] and iso_utc(row["served_eval"].generated_at) == served_at:
+        if run.served_at and run.served_at == current.served_at:
             continue
-        return row
+        return run
     return None
 
 
 def _quality_deltas(
-    track_eval: TrackEvalReport | None,
-    served_eval: ServedEvalReport | None,
-    history: list[dict[str, Any]],
-    *,
-    track_live: bool,
-    current_stamp: str | None = None,
+    current: EvalReport, history: list[EvalReport], *, track_live: bool
 ) -> dict[str, str | None]:
-    previous = _previous_run(history, served_eval, current_stamp=current_stamp) or {}
+    previous = _previous_run(current, history) or EvalReport()
     # Live metrics are newer than every stored run.
-    track_previous = next(iter(history), {}) if track_live else previous
+    track_previous = next(iter(history), EvalReport()) if track_live else previous
     out: dict[str, str | None] = {
-        rate: _format_delta_rate(
-            getattr(track_eval.overall, rate) if track_eval else None, track_previous.get(rate)
-        )
-        for rate in ("ctr", "cvr_click")
+        "ctr": _format_delta_rate(current.ctr, track_previous.ctr),
+        "cvr_click": _format_delta_rate(current.cvr_click, track_previous.cvr_click),
     }
     for key, prefix in _DELTA_PREFIXES.items():
-        name, value = _metric_at_largest_k(served_eval, prefix)
-        previous_name, previous_value = _metric_at_largest_k(previous.get("served_eval"), prefix)
+        name, value = _metric_at_largest_k(current.served_eval, prefix)
+        previous_name, previous_value = _metric_at_largest_k(previous.served_eval, prefix)
         out[f"{key}_name"] = name
         out[key] = _format_delta_metric(value, previous_value if name == previous_name else None)
     return out

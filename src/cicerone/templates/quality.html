@@ -277,8 +277,8 @@
             </td>
             <td class="py-2 px-2 text-slate-700">{{ row.ctr|as_percent }}</td>
             <td class="py-2 px-2 text-slate-700">{{ row.cvr_click|as_percent }}</td>
-            <td class="py-2 px-2 text-slate-700">{% if row.ndcg is not none %}{{ "%.4f"|format(row.ndcg) }}{% else %}—{% endif %}</td>
-            <td class="py-2 px-2 text-slate-700">{% if row.coverage is not none %}{{ "%.4f"|format(row.coverage) }}{% else %}—{% endif %}</td>
+            <td class="py-2 px-2 text-slate-700">{% if row.ndcg is not none %}{{ "%.4f"|format(row.ndcg) }} <span class="text-xs text-slate-500">{{ row.ndcg_name }}</span>{% else %}—{% endif %}</td>
+            <td class="py-2 px-2 text-slate-700">{% if row.coverage is not none %}{{ "%.4f"|format(row.coverage) }} <span class="text-xs text-slate-500">{{ row.coverage_name }}</span>{% else %}—{% endif %}</td>
           </tr>
           {% endfor %}
         </tbody>
