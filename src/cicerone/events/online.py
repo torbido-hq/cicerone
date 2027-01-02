@@ -232,7 +232,7 @@ class OnlineTrainer:
             return OnlineRefreshResult(
                 rows=empty_online_rows(),
                 events_dropped_unknown=dropped,
-                events_known=int(len(known)),
+                events_known=len(known),
             )
 
         extra = extra.copy()
@@ -244,11 +244,11 @@ class OnlineTrainer:
             return OnlineRefreshResult(
                 rows=empty_online_rows(),
                 events_dropped_unknown=dropped,
-                events_known=int(len(known)),
+                events_known=len(known),
             )
         maps = artifact.dataset
         working = _dataset_with_interactions(maps, _merge_interaction_frames(self._job_raw, extra_raw))
-        pending_fit += int(len(known))
+        pending_fit += len(known)
 
         epochs_run = 0
         collaborative = fitted.get("collaborative")
@@ -299,7 +299,7 @@ class OnlineTrainer:
                 rows=empty_online_rows(),
                 fit_partial_epochs=epochs_run,
                 events_dropped_unknown=dropped,
-                events_known=int(len(known)),
+                events_known=len(known),
             )
         rows = rows.copy()
         rows[USER_COLUMN] = rows[USER_COLUMN].astype(str)
@@ -318,7 +318,7 @@ class OnlineTrainer:
             users_refreshed=refreshed,
             fit_partial_epochs=epochs_run,
             events_dropped_unknown=dropped,
-            events_known=int(len(known)),
+            events_known=len(known),
         )
 
     def _reload(self) -> bool:
