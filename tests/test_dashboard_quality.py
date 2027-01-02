@@ -1218,6 +1218,16 @@ def test_rank_curve_ignores_sparse_ranks():
     assert _rank_curve_inverted(track_eval, 1) is True
 
 
+def test_quality_page_lists_ranks_in_number_order(tmp_path):
+    settings = _settings(tmp_path, track={"enabled": True}, eval={"enabled": True})
+    by_rank = {"1": _slice(100, 20), "10": _slice(100, 5), "2": _slice(100, 10)}
+    TrackStore(settings.output).write_eval({"track_eval": {"overall": _slice(300, 35), "by_rank": by_rank}})
+    page = TestClient(create_app(settings, _manifest([]), dashboard_users("alice", "s3cret"))).get(
+        "/dashboard/quality", auth=("alice", "s3cret")
+    )
+    assert re.findall(r'<th scope="row"[^>]*>(\d+)</th>', page.text) == ["1", "2", "10"]
+
+
 def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
     from cicerone.dashboard_quality import quality_context
 
@@ -1267,6 +1277,27 @@ def test_rank_curve_orders_ranks_as_numbers():
     by_rank = {"10": _slice(100, 5), "1": _slice(100, 20), "2": _slice(100, 10)}
     track_eval = _parse_report({"track_eval": {"overall": _slice(300, 35), "by_rank": by_rank}}).track_eval
     assert _rank_curve_inverted(track_eval, 100) is False
+
+
+def test_quality_deltas_without_any_timestamp_use_the_run_before_last(tmp_path):
+    from cicerone.dashboard_quality import quality_context
+
+    settings = _settings(tmp_path, eval={"enabled": True})
+    TrackStore(settings.output).write_eval({"served_eval": _served({"NDCG@10": 0.4}, generated_at="")})
+    history = [
+        {"status": "success", "generated_at": stamp, "served_eval": _served({"NDCG@10": ndcg})}
+        for stamp, ndcg in (("2026-09-08T12:00:00+00:00", 0.4), ("2026-09-07T12:00:00+00:00", 0.3))
+    ]
+    assert quality_context(settings, _manifest(history))["quality_deltas"]["ndcg"] == "+0.1000"
+
+
+def test_an_empty_stored_section_is_logged(tmp_path, caplog):
+    from cicerone.dashboard_quality import quality_context
+
+    settings = _settings(tmp_path, eval={"enabled": True})
+    TrackStore(settings.output).write_eval({"served_eval": {}})
+    assert quality_context(settings)["served_eval"] is None
+    assert "Ignoring an unreadable eval section" in caplog.text
 
 
 def test_split_replay_metrics_separates_diversity():

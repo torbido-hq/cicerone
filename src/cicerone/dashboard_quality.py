@@ -64,7 +64,7 @@ class EvalReport:
 
     @property
     def stamp(self) -> str | None:
-        return self.generated_at or (self.served_eval.generated_at if self.served_eval else None)
+        return self.generated_at or (self.served_eval and self.served_eval.generated_at) or None
 
     @property
     def ctr(self) -> float | None:
@@ -86,7 +86,7 @@ def _parse_report(raw: Mapping[str, Any]) -> EvalReport:
 
 
 def _parse_section(adapter: TypeAdapter[T], raw: Any) -> T | None:
-    if not raw:
+    if raw is None or raw == "":
         return None
     try:
         # Manifests hold the section as a JSON string, the stored report as an object.
@@ -248,9 +248,7 @@ def _rank_curve_inverted(track_eval: TrackEvalReport | None, min_impressions: in
     if track_eval is None:
         return False
     floor = min_impressions if min_impressions > 0 else 100
-    points = sorted(
-        (int(rank), row.ctr) for rank, row in track_eval.by_rank.items() if row.n_impressions >= floor
-    )
+    points = sorted((rank, row.ctr) for rank, row in track_eval.by_rank.items() if row.n_impressions >= floor)
     return any(left[1] < right[1] for left, right in pairwise(points))
 
 
