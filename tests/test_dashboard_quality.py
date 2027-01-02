@@ -1326,11 +1326,39 @@ def test_quality_deltas_without_any_timestamp_use_the_run_before_last(tmp_path):
     assert quality_context(settings, _manifest(history))["quality_deltas"]["ndcg"] == "+0.1000"
 
 
+def test_the_current_run_is_recognized_when_its_timestamps_are_spelled_differently(tmp_path):
+    from cicerone.dashboard_quality import quality_context
+
+    settings = _settings(tmp_path, eval={"enabled": True})
+    served = _served({"NDCG@10": 0.4}, generated_at="2026-09-07T12:00:00Z")
+    TrackStore(settings.output).write_eval({"generated_at": "2026-09-08T12:00:00Z", "served_eval": served})
+    history = [
+        {
+            "status": "success",
+            "generated_at": stamp,
+            "served_eval": _served({"NDCG@10": ndcg}, generated_at=replayed),
+        }
+        for stamp, ndcg, replayed in (
+            ("2026-09-08T12:00:00+00:00", 0.4, "2026-09-07T12:00:00+00:00"),
+            ("2026-09-07T12:00:00+00:00", 0.3, "2026-09-06T12:00:00+00:00"),
+        )
+    ]
+    assert quality_context(settings, _manifest(history))["quality_deltas"]["ndcg"] == "+0.1000"
+
+
 def test_a_metric_without_a_numeric_cutoff_is_skipped():
     from cicerone.dashboard_quality import _metric_at_largest_k
 
     report = _served_report({"NDCG@5": 0.2, "NDCG@10": 0.4, "NDCG@all": 0.9})
     assert _metric_at_largest_k(report, "NDCG") == ("NDCG@10", 0.4)
+
+
+@pytest.mark.parametrize(("smaller", "largest"), [("0009", "10"), ("10", "1" * 5000)])
+def test_cutoffs_are_compared_as_numbers(smaller, largest):
+    from cicerone.dashboard_quality import _metric_at_largest_k
+
+    report = _served_report({f"NDCG@{smaller}": 0.2, f"NDCG@{largest}": 0.4})
+    assert _metric_at_largest_k(report, "NDCG") == (f"NDCG@{largest}", 0.4)
 
 
 def test_an_empty_stored_section_is_logged(tmp_path, caplog):
