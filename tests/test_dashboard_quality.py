@@ -1294,8 +1294,8 @@ def test_quality_deltas_without_any_timestamp_use_the_run_before_last(tmp_path):
 def test_a_metric_without_a_numeric_cutoff_is_skipped():
     from cicerone.dashboard_quality import _metric_at_largest_k
 
-    report = _served_report({"NDCG@5": 0.2, "NDCG@10": 0.4, "NDCG@all": 0.9})
-    assert _metric_at_largest_k(report, "NDCG") == ("NDCG@10", 0.4)
+    report = _parse_report({"served_eval": _served({"NDCG@5": 0.2, "NDCG@10": 0.4, "NDCG@all": 0.9})})
+    assert _metric_at_largest_k(report.served_eval, "NDCG") == ("NDCG@10", 0.4)
 
 
 def test_an_empty_stored_section_is_logged(tmp_path, caplog):
