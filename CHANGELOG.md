@@ -8,15 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-<<<<<<< HEAD
-- The job no longer fails, or treats every customer as new, when the input's
-  user or item ids are integers or UUIDs instead of text.
-- On a SQLite output, an incremental write that fails partway keeps the users'
-  old recommendations. They were deleted and not restored.
-=======
 - The job no longer fails, or treats every customer as new, when user ids are
   integers.
->>>>>>> fix/integer-ids
+- On a SQLite output, an incremental write that fails partway keeps the users'
+  old recommendations. They were deleted and not restored.
 
 ## [0.8.6] - 2026-11-13
 
