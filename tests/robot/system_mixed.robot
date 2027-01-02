@@ -26,11 +26,12 @@ Job Reads Postgres And Writes Parquet Output
 
 Serve Reads Dataset Output Over HTTP
     [Documentation]    /recommendations matches the parquet files and the manifest stamp.
-    Serve Should Match Output Files For User    u1
+    Serve Should Match Output Files For User    u1    ?exclude_consumed=false
     Serve Should Match Output Files For User    u4
     Serve Should Fallback For Unknown User
     Serve Should Support Category Filter    u1    beer    i1    i2
     Serve Should Support Exclude Unavailable    u1    i3    i4
+    Serve Should Hide Consumed Items    u1    i1    i2
 
 Dashboard HTTP Matches Dataset Output
     [Documentation]    Dashboard status page and lookup read the same parquet output.
