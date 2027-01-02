@@ -134,6 +134,7 @@ class FakeRabbitBroker:
         self.queues: dict[str, list[FakeRabbitMessage]] = {}
         self.published: list[tuple[str, str, bytes]] = []
         self.publish_properties: list[object | None] = []
+        self.url_error: Exception | None = None
         self.connect_error: Exception | None = None
         self.queue_declare_error: Exception | None = None
         self.channel_hang_seconds: float = 0.0
@@ -154,6 +155,8 @@ def install_fake_rabbitmq(
     module = ModuleType("pika")
 
     def _params(url: str) -> FakeURLParameters:
+        if broker.url_error is not None:
+            raise broker.url_error
         params = FakeURLParameters(url)
         broker.last_url_params = params
         return params

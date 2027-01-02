@@ -85,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A RabbitMQ `amqp_url` with bad query options (`?tcp_options=5`) is reported as
+  a `ConfigError` by publish and events. On publish after an incremental write,
+  some of these errors stopped the events worker.
 - On a `db` output, a job no longer fails once the items catalog gains a column:
   `recommendation_items` is recreated with the new column, so indexes added to
   it by hand are lost, and on Postgres its grants too.
