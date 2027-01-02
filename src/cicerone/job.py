@@ -143,15 +143,13 @@ class JobRun:
     replace_success_manifest: bool = False
 
 
-def _target_user_ids(events: pd.DataFrame, users: pd.DataFrame | None) -> list[str]:
-    columns = [events[USER_COLUMN]]
+def _target_user_ids(events: pd.DataFrame, users: pd.DataFrame | None) -> list[Any]:
+    # The models look users up by the ids in the events, so those keep their type.
+    ids = {str(user_id): user_id for user_id in events[USER_COLUMN].dropna()}
     if users is not None:
-        columns.append(users[USER_COLUMN])
-    ids: set[str] = set()
-    for column in columns:
-        for user_id in column.dropna():
-            ids.add(str(user_id))
-    return sorted(ids)
+        for user_id in users[USER_COLUMN].dropna():
+            ids.setdefault(str(user_id), str(user_id))
+    return [ids[text] for text in sorted(ids)]
 
 
 def _refresh_pending_thompson(store: ExperimentStore, pending: dict[str, Any]) -> dict[str, Any]:

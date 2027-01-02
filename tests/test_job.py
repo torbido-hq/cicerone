@@ -72,6 +72,28 @@ def _write_one_event_job(tmp_path, monkeypatch) -> Path:
     return output_dir
 
 
+def test_job_personalizes_integer_user_ids(tmp_path, monkeypatch):
+    input_dir, output_dir = tmp_path / "in", tmp_path / "out"
+    input_dir.mkdir()
+    output_dir.mkdir()
+    now = pd.Timestamp.now(tz="UTC")
+    pd.DataFrame(
+        [
+            {"user_id": user, "item_id": item, "event_type": "purchase", "occurred_at": now}
+            for user, item in [(1, 10), (1, 11), (2, 11), (2, 12), (3, 10), (3, 12)]
+        ]
+    ).to_parquet(input_dir / "events.parquet", index=False)
+    pd.DataFrame({"user_id": [1, 2, 3, 9]}).to_parquet(input_dir / "users.parquet", index=False)
+    monkeypatch.setenv("CICERONE_CONFIG_PATH", _write_config(tmp_path, input_dir, output_dir, top_k=3))
+
+    job.run()
+
+    rows = pd.read_parquet(output_dir / "recommendations.parquet")
+    assert set(rows.loc[rows["source"] == "personalized", "user_id"]) == {1, 2, 3}
+    assert set(rows["user_id"]) == {1, 2, 3, 9}
+    assert pd.api.types.is_integer_dtype(rows["user_id"])
+
+
 def test_job_run_end_to_end_with_local_dataset_backend(tmp_path, monkeypatch):
     input_dir = tmp_path / "in"
     output_dir = tmp_path / "out"
