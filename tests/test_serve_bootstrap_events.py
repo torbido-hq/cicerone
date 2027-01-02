@@ -5,11 +5,18 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from support.events import event_payload
 from support.fakes import FakeReader
+from support.settings import local_output
+from support.waits import wait_until
 
 from cicerone.config import EventsIncrementalSettings, EventsSettings, IOSettings, make_settings
 from cicerone.config.constants import ALLOCATION_THOMPSON, DEFAULT_EVENTS_RETRAIN_PROBE_TTL_SECONDS
+from cicerone.config.events import load_events_settings
 from cicerone.config.settings import ExperimentSettings, TrackSettings, VariantSettings
+from cicerone.events import registry
+from cicerone.events.base import EventSourceHealth
+from cicerone.events.normalize import normalize_event
 from cicerone.events.webhook import WebhookEventSource
 from cicerone.experiment.store import ExperimentStore, experiment_state
 from cicerone.feature_config import EligibilityRule, FeatureConfig
@@ -847,3 +854,62 @@ def test_start_events_runtime_assign_variant_caches_winner_within_ttl(tmp_path, 
     ExperimentStore(settings.output).write_state(experiment_state("exp-1", promoted_variant="control"))
     assert assigned("u1") == "treatment"
     runtime.stop()
+
+
+@pytest.mark.parametrize("extra", [{}, {"close": "not callable"}])
+def test_registered_custom_source_needs_only_the_required_members(
+    tmp_path, feature_config: FeatureConfig, monkeypatch, extra
+):
+    """A source registered from user code: duck-typed, optional members missing or not callable."""
+    monkeypatch.setattr(registry, "_EVENT_SOURCES", dict(registry._EVENT_SOURCES))
+    acked: list[str] = []
+
+    class CustomSource:
+        heartbeat = "not callable"
+
+        def __init__(self, options) -> None:  # type: ignore[no-untyped-def]
+            self.pending = [normalize_event(event_payload(item_id=options["item"]))]
+
+        def connect(self) -> None:
+            return None
+
+        def poll(self, max_events: int = 100):  # type: ignore[no-untyped-def]
+            events, self.pending = self.pending[:max_events], self.pending[max_events:]
+            return events
+
+        def ack(self, event_ids):  # type: ignore[no-untyped-def]
+            acked.extend(event_ids)
+            return list(event_ids)
+
+        def nack(self, events):  # type: ignore[no-untyped-def]
+            return list(events)
+
+        def health(self) -> EventSourceHealth:
+            return EventSourceHealth(connected=True)
+
+    for name, value in extra.items():
+        setattr(CustomSource, name, value)
+    registry.register_event_source("custom", CustomSource)
+    events = load_events_settings(
+        {
+            "enabled": True,
+            "kind": "custom",
+            "options": {"item": "i9"},
+            "incremental": {"batch_size": 1, "poll_interval_seconds": 0.05},
+        },
+        mode="serve",
+        serve_auth_token="token",
+    )
+    out = tmp_path / "out"
+    out.mkdir()
+    runtime = start_events_runtime(
+        make_settings(output=local_output(out), events=events),
+        feature_config=feature_config,
+        reader=FakeReader(pd.DataFrame()),
+    )
+    try:
+        assert wait_until(lambda: acked == ["e1"])
+    finally:
+        runtime.stop()
+    stored = pd.read_parquet(out / "recommendations.parquet")
+    assert stored.loc[stored["user_id"] == "u1", "item_id"].tolist() == ["i9"]
