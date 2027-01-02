@@ -7,9 +7,7 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol, runtime_checkable
-
-from cicerone.capability import CapabilityMeta
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True)
@@ -42,6 +40,14 @@ class EventSourceError(RuntimeError):
 
 
 class EventSource(Protocol):
+    """Required members. A source may also define:
+
+    - ``close()``: release connections when the worker stops.
+    - ``heartbeat(events)``: extend visibility/leases for in-flight ``events`` during a long apply.
+    - ``ephemeral_event_ids = True``: ids are regenerated on redelivery, so the worker dedupes by
+      fingerprint instead.
+    """
+
     def connect(self) -> None:
         """Establish connections / start accepting work."""
         ...
@@ -66,27 +72,8 @@ class EventSource(Protocol):
         ...
 
 
-# Optional source capabilities; callers check them with isinstance.
-@runtime_checkable
-class HeartbeatSource(Protocol, metaclass=CapabilityMeta):
-    def heartbeat(self, events: Sequence[NormalizedEvent]) -> None:
-        """Extend visibility/leases for in-flight ``events`` during a long apply."""
-        ...
-
-
-@runtime_checkable
-class ClosableSource(Protocol, metaclass=CapabilityMeta):
-    def close(self) -> None: ...
-
-
-@runtime_checkable
-class EphemeralIdSource(Protocol, metaclass=CapabilityMeta):
-    # Ids are regenerated on redelivery, so the worker dedupes by fingerprint instead.
-    ephemeral_event_ids: bool
-
-
-def has_ephemeral_event_ids(source: object) -> bool:
-    return isinstance(source, EphemeralIdSource) and bool(source.ephemeral_event_ids)
+def has_ephemeral_event_ids(source: EventSource) -> bool:
+    return bool(getattr(source, "ephemeral_event_ids", False))
 
 
 class QueuedEventSource:
