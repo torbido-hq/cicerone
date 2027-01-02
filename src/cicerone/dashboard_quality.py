@@ -6,9 +6,10 @@ import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import Any
+from typing import Any, TypeVar
 
 import pandas as pd
+from pydantic import TypeAdapter, ValidationError
 
 from cicerone.config import Settings
 from cicerone.errors import (
@@ -24,6 +25,7 @@ from cicerone.evaluation.context import (
     load_metric_events,
     prefer_history,
 )
+from cicerone.evaluation.served import ServedEvalReport
 from cicerone.evaluation.tracking import conversion_event_types, evaluate_tracking
 from cicerone.events.store import load_recommendations_for_users
 from cicerone.io.base import ManifestReader
@@ -45,6 +47,19 @@ _DELTA_PREFIXES = {
     "serendipity": "Serendipity",
 }
 _TRACK_REC_COLUMNS = (USER_COLUMN, ITEM_COLUMN, SOURCE_COLUMN, VARIANT_COLUMN, "generated_at")
+_SERVED_EVAL = TypeAdapter(ServedEvalReport)
+T = TypeVar("T")
+
+
+def _parse_section(adapter: TypeAdapter[T], raw: Any) -> T | None:
+    if not raw:
+        return None
+    try:
+        # Manifests hold the section as a JSON string, the stored report as an object.
+        return adapter.validate_json(raw) if isinstance(raw, str) else adapter.validate_python(raw)
+    except ValidationError as exc:
+        log_caught("Ignoring an unreadable eval section", exc, log=logger)
+        return None
 
 
 def quality_context(settings: Settings, reader: ManifestReader | None = None) -> dict[str, Any]:
@@ -60,9 +75,8 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
     served_eval = None
     if isinstance(report, dict):
         raw_track = report.get("track_eval")
-        raw_served = report.get("served_eval")
         track_eval = raw_track if isinstance(raw_track, dict) else None
-        served_eval = raw_served if isinstance(raw_served, dict) else None
+        served_eval = _parse_section(_SERVED_EVAL, report.get("served_eval"))
     used_live_track = False
     if track_eval is None and settings.track.enabled:
         track_eval = _live_track_eval(settings, store)
@@ -77,10 +91,8 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
             raw_as_of = report.get("generated_at")
             if isinstance(raw_as_of, str) and raw_as_of:
                 track_as_of = raw_as_of
-        if track_as_of is None and isinstance(served_eval, dict):
-            raw_served_at = served_eval.get("generated_at")
-            if isinstance(raw_served_at, str) and raw_served_at:
-                track_as_of = raw_served_at
+        if track_as_of is None and served_eval is not None:
+            track_as_of = served_eval.generated_at or None
     ranking_metrics, catalog_metrics, diversity_metrics = _split_replay_metrics(served_eval)
     recent_runs: list[dict[str, Any]] = []
     history_single = False
@@ -96,7 +108,7 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
         history_single = len(recent_runs) == 1 and settings.output.kind == "dataset"
     current_stamp = _eval_stamp(report.get("generated_at") if isinstance(report, dict) else None)
     if current_stamp is None:
-        current_stamp = _eval_stamp(served_eval.get("generated_at") if served_eval else None)
+        current_stamp = served_eval.generated_at if served_eval else None
     return {
         "track_enabled": settings.track.enabled,
         "eval_enabled": settings.eval.enabled,
@@ -124,54 +136,25 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
     }
 
 
-def _source_metric_names(served_eval: dict[str, Any] | None) -> list[str]:
-    if not served_eval:
+def _source_metric_names(served_eval: ServedEvalReport | None) -> list[str]:
+    if served_eval is None:
         return []
-    names: list[str] = []
-    by_source = served_eval.get("by_source")
-    if not isinstance(by_source, dict):
-        return names
-    for raw in by_source.values():
-        if not isinstance(raw, dict):
-            continue
-        for name in raw:
-            key = str(name)
-            if key not in names:
-                names.append(key)
-    return names
-
-
-def _is_catalog_metric(name: str) -> bool:
-    return name.startswith(_CATALOG_PREFIXES)
-
-
-def _is_diversity_metric(name: str) -> bool:
-    return name.startswith(_DIVERSITY_PREFIXES)
+    return list(dict.fromkeys(name for metrics in served_eval.by_source.values() for name in metrics))
 
 
 def _split_replay_metrics(
-    served_eval: dict[str, Any] | None,
+    served_eval: ServedEvalReport | None,
 ) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
     ranking: dict[str, float] = {}
     catalog: dict[str, float] = {}
     diversity: dict[str, float] = {}
-    if not served_eval:
-        return ranking, catalog, diversity
-    metrics = served_eval.get("metrics")
-    if not isinstance(metrics, dict):
-        return ranking, catalog, diversity
-    for name, raw in metrics.items():
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
-            continue
-        key = str(name)
-        if _is_catalog_metric(key):
-            catalog[key] = value
-        elif _is_diversity_metric(key):
-            diversity[key] = value
+    for name, value in (served_eval.metrics if served_eval else {}).items():
+        if name.startswith(_CATALOG_PREFIXES):
+            catalog[name] = value
+        elif name.startswith(_DIVERSITY_PREFIXES):
+            diversity[name] = value
         else:
-            ranking[key] = value
+            ranking[name] = value
     return ranking, catalog, diversity
 
 
@@ -199,30 +182,15 @@ def _overall_float(track_eval: dict[str, Any] | None, key: str) -> float | None:
         return None
 
 
-def _metric_at_largest_k(served_eval: dict[str, Any] | None, prefix: str) -> tuple[str | None, float | None]:
-    if not served_eval:
+def _metric_at_largest_k(
+    served_eval: ServedEvalReport | None, prefix: str
+) -> tuple[str | None, float | None]:
+    metrics = served_eval.metrics if served_eval else {}
+    cutoffs = {int(name.rpartition("@")[2]): name for name in metrics if name.startswith(f"{prefix}@")}
+    if not cutoffs:
         return None, None
-    metrics = served_eval.get("metrics")
-    if not isinstance(metrics, dict):
-        return None, None
-    best_name: str | None = None
-    best_k = -1
-    best_value: float | None = None
-    marker = f"{prefix}@"
-    for name, raw in metrics.items():
-        key = str(name)
-        if not key.startswith(marker):
-            continue
-        try:
-            k = int(key.rsplit("@", 1)[1])
-            value = float(raw)
-        except (IndexError, TypeError, ValueError):
-            continue
-        if k > best_k:
-            best_k = k
-            best_name = key
-            best_value = value
-    return best_name, best_value
+    name = cutoffs[max(cutoffs)]
+    return name, metrics[name]
 
 
 def _quality_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -234,7 +202,7 @@ def _quality_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if status not in (None, "success"):
             continue
         track_eval = _parse_eval_blob(run.get("track_eval"))
-        served_eval = _parse_eval_blob(run.get("served_eval"))
+        served_eval = _parse_section(_SERVED_EVAL, run.get("served_eval"))
         if track_eval is None and served_eval is None:
             continue
         ndcg_name, ndcg = _metric_at_largest_k(served_eval, "NDCG")
@@ -275,21 +243,18 @@ def _eval_stamp(value: object) -> str | None:
     return None
 
 
-def _served_stamp(served_eval: dict[str, Any] | None) -> str | None:
-    return _eval_stamp(served_eval.get("generated_at") if served_eval else None)
-
-
 def _previous_run(
-    history: list[dict[str, Any]], *, current_stamp: str | None, served_stamp: str | None
+    history: list[dict[str, Any]], served_eval: ServedEvalReport | None, *, current_stamp: str | None
 ) -> dict[str, Any] | None:
     """The newest run before the current report, which is usually in ``history`` itself."""
     if current_stamp is None:
         return history[1] if len(history) > 1 else None
+    served_at = served_eval.generated_at if served_eval else None
     for row in history:
         row_stamp = _eval_stamp(row.get("generated_at"))
         if row_stamp and row_stamp > current_stamp:
             continue
-        if served_stamp and _served_stamp(row.get("served_eval")) == served_stamp:
+        if served_at and row["served_eval"] and row["served_eval"].generated_at == served_at:
             continue
         return row
     return None
@@ -297,15 +262,13 @@ def _previous_run(
 
 def _quality_deltas(
     track_eval: dict[str, Any] | None,
-    served_eval: dict[str, Any] | None,
+    served_eval: ServedEvalReport | None,
     history: list[dict[str, Any]],
     *,
     track_live: bool,
     current_stamp: str | None = None,
 ) -> dict[str, str | None]:
-    previous = (
-        _previous_run(history, current_stamp=current_stamp, served_stamp=_served_stamp(served_eval)) or {}
-    )
+    previous = _previous_run(history, served_eval, current_stamp=current_stamp) or {}
     # Live metrics are newer than every stored run.
     track_previous = next(iter(history), {}) if track_live else previous
     out: dict[str, str | None] = {
