@@ -52,7 +52,7 @@ T = TypeVar("T")
 
 
 def _parse_section(adapter: TypeAdapter[T], raw: Any) -> T | None:
-    if not raw:
+    if raw is None or raw == "":
         return None
     try:
         # Manifests hold the section as a JSON string, the stored report as an object.
@@ -108,7 +108,7 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
         history_single = len(recent_runs) == 1 and settings.output.kind == "dataset"
     current_stamp = _eval_stamp(report.get("generated_at") if isinstance(report, dict) else None)
     if current_stamp is None:
-        current_stamp = served_eval.generated_at if served_eval else None
+        current_stamp = _eval_stamp(served_eval.generated_at) if served_eval else None
     return {
         "track_enabled": settings.track.enabled,
         "eval_enabled": settings.eval.enabled,

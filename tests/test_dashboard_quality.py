@@ -1291,6 +1291,27 @@ def test_a_served_section_with_a_nan_metric_is_still_shown():
     assert [row["ndcg"] for row in _quality_history([{"status": "success", "served_eval": section}])] == [0.2]
 
 
+def test_quality_deltas_without_any_timestamp_use_the_run_before_last(tmp_path):
+    from cicerone.dashboard_quality import quality_context
+
+    settings = _settings(tmp_path, eval={"enabled": True})
+    TrackStore(settings.output).write_eval({"served_eval": _served({"NDCG@10": 0.4}, generated_at="")})
+    history = [
+        {"status": "success", "generated_at": stamp, "served_eval": _served({"NDCG@10": ndcg})}
+        for stamp, ndcg in (("2026-09-08T12:00:00+00:00", 0.4), ("2026-09-07T12:00:00+00:00", 0.3))
+    ]
+    assert quality_context(settings, _manifest(history))["quality_deltas"]["ndcg"] == "+0.1000"
+
+
+def test_an_empty_stored_section_is_logged(tmp_path, caplog):
+    from cicerone.dashboard_quality import quality_context
+
+    settings = _settings(tmp_path, eval={"enabled": True})
+    TrackStore(settings.output).write_eval({"served_eval": {}})
+    assert quality_context(settings)["served_eval"] is None
+    assert "Ignoring an unreadable eval section" in caplog.text
+
+
 def test_split_replay_metrics_separates_diversity():
     from cicerone.dashboard_quality import _split_replay_metrics
 
