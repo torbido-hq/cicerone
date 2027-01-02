@@ -113,6 +113,7 @@ _STORE_TABLES = (
     "exposures",
     "model_artifact",
     "recommendations",
+    "recommendation_items",
     "popular",
     "latest",
     "neighbors",

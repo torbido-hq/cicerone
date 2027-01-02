@@ -12,12 +12,32 @@ from support.system_spec import dashboard_users
 
 from cicerone.dashboard import ROBOTS_TAG, create_app
 from cicerone.evaluation.metrics import SliceMetrics
+from cicerone.evaluation.served import ServedEvalReport
+from cicerone.evaluation.tracking import TrackEvalReport
 from cicerone.http_security import CSRF_COOKIE
 from cicerone.track.store import TrackStore
 
 
 def _manifest(history: list[dict]) -> FakeManifest:
     return FakeManifest(history[0] if history else None, history)
+
+
+def _slice(n_impressions: int, n_clicks: int) -> dict[str, float]:
+    return SliceMetrics(
+        n_impressions, n_clicks, 0, 0, n_clicks / n_impressions if n_impressions else 0.0, 0.0, 0.0, 1
+    ).as_dict()
+
+
+def _track(ctr: float, cvr_click: float) -> dict[str, object]:
+    """A stored track section with these rates."""
+    return TrackEvalReport(SliceMetrics(200, 20, 1, 0, ctr, cvr_click, 0.0, 20)).as_dict()
+
+
+def _served(
+    metrics: dict[str, float], *, generated_at: str | None = None, by_source=None
+) -> dict[str, object]:
+    """A stored replay section with these metrics."""
+    return ServedEvalReport(3, 1, metrics, by_source or {}, generated_at).as_dict()
 
 
 def _settings(tmp_path, **overrides):
@@ -145,10 +165,7 @@ def test_quality_live_label_when_stored_eval_lacks_track_eval(tmp_path):
     store.write_eval(
         {
             "generated_at": "2026-09-04T12:00:00+00:00",
-            "served_eval": {
-                "generated_at": "2026-09-01T00:00:00+00:00",
-                "metrics": {"HitRate@10": 0.1},
-            },
+            "served_eval": _served({"HitRate@10": 0.1}, generated_at="2026-09-01T00:00:00+00:00"),
         }
     )
     store.append_accepted_rows(
@@ -391,7 +408,7 @@ def test_quality_as_of_falls_back_to_served_eval(tmp_path):
                     "n_users": 1,
                 }
             },
-            "served_eval": {"generated_at": "2026-09-01T00:00:00+00:00", "metrics": {"HitRate@10": 0.1}},
+            "served_eval": _served({"HitRate@10": 0.1}, generated_at="2026-09-01T00:00:00+00:00"),
         }
     )
     context = quality_context(settings)
@@ -718,38 +735,13 @@ def test_quality_page_shows_previous_run_delta(tmp_path):
     from cicerone.dashboard_quality import quality_context
 
     settings = _settings(tmp_path, track={"enabled": True}, eval={"enabled": True})
-    current = {
-        "overall": {
-            "n_impressions": 200,
-            "n_clicks": 40,
-            "n_conversions_click": 10,
-            "n_conversions_view": 12,
-            "ctr": 0.2,
-            "cvr_click": 0.05,
-            "cvr_view": 0.06,
-            "n_users": 20,
-        }
-    }
-    previous = {
-        "overall": {
-            "n_impressions": 200,
-            "n_clicks": 20,
-            "n_conversions_click": 4,
-            "n_conversions_view": 4,
-            "ctr": 0.1,
-            "cvr_click": 0.02,
-            "cvr_view": 0.02,
-            "n_users": 20,
-        }
-    }
+    current = _track(0.2, 0.05)
+    previous = _track(0.1, 0.02)
     TrackStore(settings.output).write_eval(
         {
             "generated_at": "2026-09-07T12:00:00+00:00",
             "track_eval": current,
-            "served_eval": {
-                "metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25},
-                "by_source": {},
-            },
+            "served_eval": _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}),
         }
     )
     history = [
@@ -758,14 +750,14 @@ def test_quality_page_shows_previous_run_delta(tmp_path):
             "triggered_by": "cron",
             "generated_at": "2026-09-08T12:00:00+00:00",
             "track_eval": current,
-            "served_eval": {"metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}},
+            "served_eval": _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}),
         },
         {
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-07T12:00:00+00:00",
             "track_eval": previous,
-            "served_eval": {"metrics": {"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}},
+            "served_eval": _served({"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}),
         },
         {
             "status": "success",
@@ -794,21 +786,20 @@ def test_quality_deltas_live_track_skips_latest_replay_row():
     latest = {
         "ctr": 0.1,
         "cvr_click": 0.02,
-        "served_eval": {"metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}},
+        "served_eval": _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}),
     }
     previous = {
         "ctr": 0.05,
         "cvr_click": 0.01,
-        "served_eval": {"metrics": {"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}},
+        "served_eval": _served({"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}),
     }
-    live_track = {"overall": {"ctr": 0.2, "cvr_click": 0.05}}
-    stored_served = {"metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}}
+    live_track = _track(0.2, 0.05)
+    stored_served = _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25})
     deltas = _quality_deltas(
         live_track,
         stored_served,
         [latest, previous],
-        skip_first_track=False,
-        skip_first_replay=True,
+        track_live=True,
     )
     assert deltas["ctr"] == "+10.00 pp"
     assert deltas["cvr_click"] == "+3.00 pp"
@@ -818,8 +809,7 @@ def test_quality_deltas_live_track_skips_latest_replay_row():
         live_track,
         stored_served,
         [latest],
-        skip_first_track=False,
-        skip_first_replay=True,
+        track_live=True,
     )
     assert single["ctr"] == "+10.00 pp"
     assert single["ndcg"] == "—"
@@ -829,18 +819,16 @@ def test_quality_deltas_live_track_skips_latest_replay_row():
 def test_quality_deltas_skip_newer_manifest_when_report_lags():
     from cicerone.dashboard_quality import _quality_deltas
 
-    current_served = {
-        "generated_at": "2026-09-07T12:00:00+00:00",
-        "metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25},
-    }
+    current_served = _served(
+        {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}, generated_at="2026-09-07T12:00:00+00:00"
+    )
     newer = {
         "generated_at": "2026-09-09T12:00:00+00:00",
         "ctr": 0.3,
         "cvr_click": 0.06,
-        "served_eval": {
-            "generated_at": "2026-09-08T12:00:00+00:00",
-            "metrics": {"NDCG@10": 0.5, "CatalogCoverage@10": 0.3},
-        },
+        "served_eval": _served(
+            {"NDCG@10": 0.5, "CatalogCoverage@10": 0.3}, generated_at="2026-09-08T12:00:00+00:00"
+        ),
     }
     matching = {
         "generated_at": "2026-09-08T12:00:00+00:00",
@@ -852,17 +840,15 @@ def test_quality_deltas_skip_newer_manifest_when_report_lags():
         "generated_at": "2026-09-07T12:00:00+00:00",
         "ctr": 0.1,
         "cvr_click": 0.02,
-        "served_eval": {
-            "generated_at": "2026-09-06T12:00:00+00:00",
-            "metrics": {"NDCG@10": 0.3, "CatalogCoverage@10": 0.2},
-        },
+        "served_eval": _served(
+            {"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}, generated_at="2026-09-06T12:00:00+00:00"
+        ),
     }
     deltas = _quality_deltas(
-        {"overall": {"ctr": 0.2, "cvr_click": 0.05}},
+        _track(0.2, 0.05),
         current_served,
         [newer, matching, previous],
-        skip_first_track=True,
-        skip_first_replay=True,
+        track_live=False,
         current_stamp="2026-09-07T12:00:00+00:00",
     )
     assert deltas["ndcg"] == "+0.1000"
@@ -875,26 +861,13 @@ def test_quality_context_stale_report_skips_newer_manifest(tmp_path):
     from cicerone.dashboard_quality import quality_context
 
     settings = _settings(tmp_path, track={"enabled": True}, eval={"enabled": True})
-    current_served = {
-        "generated_at": "2026-09-07T12:00:00+00:00",
-        "metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25},
-        "by_source": {},
-    }
+    current_served = _served(
+        {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}, generated_at="2026-09-07T12:00:00+00:00"
+    )
     TrackStore(settings.output).write_eval(
         {
             "generated_at": "2026-09-07T12:00:00+00:00",
-            "track_eval": {
-                "overall": {
-                    "n_impressions": 200,
-                    "n_clicks": 40,
-                    "n_conversions_click": 10,
-                    "n_conversions_view": 0,
-                    "ctr": 0.2,
-                    "cvr_click": 0.05,
-                    "cvr_view": 0.0,
-                    "n_users": 20,
-                }
-            },
+            "track_eval": _track(0.2, 0.05),
             "served_eval": current_served,
         }
     )
@@ -903,28 +876,26 @@ def test_quality_context_stale_report_skips_newer_manifest(tmp_path):
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-09T12:00:00+00:00",
-            "track_eval": {"overall": {"ctr": 0.3, "cvr_click": 0.06}},
-            "served_eval": {
-                "generated_at": "2026-09-08T12:00:00+00:00",
-                "metrics": {"NDCG@10": 0.5, "CatalogCoverage@10": 0.3},
-            },
+            "track_eval": _track(0.3, 0.06),
+            "served_eval": _served(
+                {"NDCG@10": 0.5, "CatalogCoverage@10": 0.3}, generated_at="2026-09-08T12:00:00+00:00"
+            ),
         },
         {
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-08T12:00:00+00:00",
-            "track_eval": {"overall": {"ctr": 0.2, "cvr_click": 0.05}},
+            "track_eval": _track(0.2, 0.05),
             "served_eval": current_served,
         },
         {
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-07T12:00:00+00:00",
-            "track_eval": {"overall": {"ctr": 0.1, "cvr_click": 0.02}},
-            "served_eval": {
-                "generated_at": "2026-09-06T12:00:00+00:00",
-                "metrics": {"NDCG@10": 0.3, "CatalogCoverage@10": 0.2},
-            },
+            "track_eval": _track(0.1, 0.02),
+            "served_eval": _served(
+                {"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}, generated_at="2026-09-06T12:00:00+00:00"
+            ),
         },
     ]
     context = quality_context(settings, _manifest(history))
@@ -938,7 +909,7 @@ def test_quality_live_track_replay_delta_skips_current_manifest(tmp_path):
     from cicerone.track.normalize import normalize_track
 
     settings = _settings(tmp_path, track={"enabled": True}, eval={"enabled": True})
-    stored_served = {"metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.25}, "by_source": {}}
+    stored_served = _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25})
     store = TrackStore(settings.output)
     store.write_eval({"served_eval": stored_served})
     store.append_accepted_rows(
@@ -960,15 +931,15 @@ def test_quality_live_track_replay_delta_skips_current_manifest(tmp_path):
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-08T12:00:00+00:00",
-            "track_eval": {"overall": {"ctr": 0.2, "cvr_click": 0.05}},
+            "track_eval": _track(0.2, 0.05),
             "served_eval": stored_served,
         },
         {
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-07T12:00:00+00:00",
-            "track_eval": {"overall": {"ctr": 0.1, "cvr_click": 0.02}},
-            "served_eval": {"metrics": {"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}},
+            "track_eval": _track(0.1, 0.02),
+            "served_eval": _served({"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}),
         },
     ]
     context = quality_context(settings, _manifest(history))
@@ -983,13 +954,12 @@ def test_quality_catalog_delta_requires_matching_cutoff():
 
     deltas = _quality_deltas(
         None,
-        {"metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.3, "MeanInvUserFreq@10": 2.0}},
+        _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.3, "MeanInvUserFreq@10": 2.0}),
         [
-            {"served_eval": {"metrics": {"NDCG@10": 0.4, "CatalogCoverage@10": 0.3}}},
-            {"served_eval": {"metrics": {"NDCG@5": 0.2, "CatalogCoverage@5": 0.1, "MeanInvUserFreq@5": 1.0}}},
+            {"served_eval": _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.3})},
+            {"served_eval": _served({"NDCG@5": 0.2, "CatalogCoverage@5": 0.1, "MeanInvUserFreq@5": 1.0})},
         ],
-        skip_first_track=True,
-        skip_first_replay=True,
+        track_live=False,
     )
     assert deltas["ndcg"] == "—"
     assert deltas["coverage"] == "—"
@@ -1014,10 +984,8 @@ def test_quality_page_catalog_delta_only_on_selected_cutoff(tmp_path):
                     "n_users": 2,
                 }
             },
-            "served_eval": {
-                "n_users": 3,
-                "n_users_with_events": 1,
-                "metrics": {
+            "served_eval": _served(
+                {
                     "NDCG@5": 0.2,
                     "NDCG@10": 0.4,
                     "CatalogCoverage@5": 0.15,
@@ -1026,9 +994,8 @@ def test_quality_page_catalog_delta_only_on_selected_cutoff(tmp_path):
                     "MeanInvUserFreq@10": 2.0,
                     "AvgRecPopularity@5": 8.0,
                     "AvgRecPopularity@10": 10.0,
-                },
-                "by_source": {},
-            },
+                }
+            ),
         }
     )
     history = [
@@ -1036,27 +1003,27 @@ def test_quality_page_catalog_delta_only_on_selected_cutoff(tmp_path):
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-08T12:00:00+00:00",
-            "served_eval": {
-                "metrics": {
+            "served_eval": _served(
+                {
                     "NDCG@10": 0.4,
                     "CatalogCoverage@10": 0.25,
                     "MeanInvUserFreq@10": 2.0,
                     "AvgRecPopularity@10": 10.0,
                 }
-            },
+            ),
         },
         {
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-07T12:00:00+00:00",
-            "served_eval": {
-                "metrics": {
+            "served_eval": _served(
+                {
                     "NDCG@10": 0.3,
                     "CatalogCoverage@10": 0.2,
                     "MeanInvUserFreq@10": 1.5,
                     "AvgRecPopularity@10": 9.0,
                 }
-            },
+            ),
         },
     ]
     app = create_app(settings, _manifest(history), dashboard_users("alice", "s3cret"))
@@ -1097,7 +1064,7 @@ def test_quality_history_single_run_footnote(tmp_path):
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-08T12:00:00+00:00",
-            "track_eval": {"overall": {"ctr": 0.1, "cvr_click": 0.0}},
+            "track_eval": _track(0.1, 0.0),
         }
     ]
     app = create_app(settings, _manifest(history), dashboard_users("alice", "s3cret"))
@@ -1116,7 +1083,7 @@ def test_quality_history_single_footnote_skips_db_output(tmp_path):
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-08T12:00:00+00:00",
-            "track_eval": {"overall": {"ctr": 0.1, "cvr_click": 0.0}},
+            "track_eval": _track(0.1, 0.0),
         }
     ]
     context = quality_context(settings, _manifest(history))
@@ -1152,19 +1119,19 @@ def test_quality_history_single_ignores_filtered_manifests(tmp_path):
         "status": "success",
         "triggered_by": "cron",
         "generated_at": "2026-09-08T12:00:00+00:00",
-        "track_eval": {"overall": {"ctr": 0.1, "cvr_click": 0.0}},
+        "track_eval": _track(0.1, 0.0),
     }
     incremental = {
         "status": "success",
         "triggered_by": "incremental",
         "generated_at": "2026-09-08T13:00:00+00:00",
-        "track_eval": {"overall": {"ctr": 0.2, "cvr_click": 0.0}},
+        "track_eval": _track(0.2, 0.0),
     }
     failed = {
         "status": "failed",
         "triggered_by": "cron",
         "generated_at": "2026-09-07T12:00:00+00:00",
-        "track_eval": {"overall": {"ctr": 0.3, "cvr_click": 0.0}},
+        "track_eval": _track(0.3, 0.0),
     }
     empty_eval = {
         "status": "success",
@@ -1206,13 +1173,13 @@ def test_quality_history_single_false_when_only_filtered_manifests(tmp_path):
         "status": "success",
         "triggered_by": "incremental",
         "generated_at": "2026-09-08T12:00:00+00:00",
-        "track_eval": {"overall": {"ctr": 0.2, "cvr_click": 0.0}},
+        "track_eval": _track(0.2, 0.0),
     }
     failed = {
         "status": "failed",
         "triggered_by": "cron",
         "generated_at": "2026-09-07T12:00:00+00:00",
-        "track_eval": {"overall": {"ctr": 0.3, "cvr_click": 0.0}},
+        "track_eval": _track(0.3, 0.0),
     }
     for history in ([incremental], [failed]):
         context = quality_context(settings, _manifest(history))
@@ -1331,16 +1298,15 @@ def test_quality_deltas_include_diversity():
 
     deltas = _quality_deltas(
         None,
-        {"metrics": {"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2}},
+        _served({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2}),
         [
-            {"served_eval": {"metrics": {"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2}}},
-            {"served_eval": {"metrics": {"IntraListDiversity@10": 0.3, "Serendipity@10": 0.1}}},
+            {"served_eval": _served({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2})},
+            {"served_eval": _served({"IntraListDiversity@10": 0.3, "Serendipity@10": 0.2})},
         ],
-        skip_first_track=True,
-        skip_first_replay=True,
+        track_live=False,
     )
     assert deltas["ild"] == "+0.1000"
-    assert deltas["serendipity"] == "+0.1000"
+    assert deltas["serendipity"] == "0.0000"
     assert deltas["ild_name"] == "IntraListDiversity@10"
     assert deltas["serendipity_name"] == "Serendipity@10"
 
@@ -1361,16 +1327,13 @@ def test_quality_page_shows_diversity_metrics(tmp_path):
                     "n_users": 2,
                 }
             },
-            "served_eval": {
-                "n_users": 3,
-                "n_users_with_events": 1,
-                "metrics": {
+            "served_eval": _served(
+                {
                     "IntraListDiversity@5": 0.2,
                     "IntraListDiversity@10": 0.4,
                     "Serendipity@10": 0.25,
-                },
-                "by_source": {},
-            },
+                }
+            ),
         }
     )
     history = [
@@ -1378,13 +1341,13 @@ def test_quality_page_shows_diversity_metrics(tmp_path):
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-08T12:00:00+00:00",
-            "served_eval": {"metrics": {"IntraListDiversity@10": 0.4, "Serendipity@10": 0.25}},
+            "served_eval": _served({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.25}),
         },
         {
             "status": "success",
             "triggered_by": "cron",
             "generated_at": "2026-09-07T12:00:00+00:00",
-            "served_eval": {"metrics": {"IntraListDiversity@10": 0.3, "Serendipity@10": 0.15}},
+            "served_eval": _served({"IntraListDiversity@10": 0.3, "Serendipity@10": 0.15}),
         },
     ]
     app = create_app(settings, _manifest(history), dashboard_users("alice", "s3cret"))
@@ -1397,12 +1360,6 @@ def test_quality_page_shows_diversity_metrics(tmp_path):
     assert "+0.1000" in ild_ten
     assert "Serendipity@10" in diversity
     assert "+0.1000" in diversity.split("Serendipity@10", 1)[1].split("</tr>", 1)[0]
-
-
-def _slice(n_impressions: int, n_clicks: int) -> dict[str, float]:
-    return SliceMetrics(
-        n_impressions, n_clicks, 0, 0, n_clicks / n_impressions if n_impressions else 0.0, 0.0, 0.0, 1
-    ).as_dict()
 
 
 @pytest.mark.parametrize("overall", [_slice(4, 1), _slice(0, 0)])

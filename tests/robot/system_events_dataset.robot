@@ -27,6 +27,8 @@ Flush Writes Through To Serve Parquet And Dashboard
     [Documentation]    One worker tick applies the purchase to every reader.
     Flush Events Worker Once
     Serve Should Return Incremental Item    ${LIVE_USER}    ${LIVE_ITEM}    i3    i4
+    Serve Should Hide Consumed Items    ${LIVE_USER}    ${LIVE_ITEM}    still_served=i1
+    Input Should Hold Event    ${LIVE_USER}    ${LIVE_ITEM}
     Stop Serve Events Runtime
     Manifest Should Record Incremental Flush    1
     Dataset Recommendations Should Contain Incremental Row    ${LIVE_USER}    ${LIVE_ITEM}

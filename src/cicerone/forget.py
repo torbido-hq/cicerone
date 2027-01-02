@@ -21,7 +21,7 @@ from cicerone.experiment.store_dataset import EXPOSURES_FILENAME
 from cicerone.io.blob import require_db_or_local_dataset
 from cicerone.io.dataset_store import DatasetOutputSink
 from cicerone.io.db_store import DEFAULT_RECOMMENDATIONS_TABLE
-from cicerone.io.engines import create_db_engine, is_mysql_family
+from cicerone.io.engines import create_db_engine, is_mysql_family, savepoint_safe_begin
 from cicerone.io.jsonl_user import filter_user_lines
 from cicerone.io.options import exclusive_file_lock, require_option
 from cicerone.io.recommendation_schema import USER_COLUMN, recommendations_sql_names
@@ -125,25 +125,11 @@ def _forget_db(
 @contextmanager
 def _transaction(engine: Engine) -> Iterator[Connection]:
     with engine.connect() as conn:
-        if engine.dialect.name != "sqlite":
-            if is_mysql_family(engine):
-                # MySQL's default level keeps every scanned row locked, so other users' writes would wait.
-                conn.execution_options(isolation_level="READ COMMITTED")
-            with conn.begin():
-                yield conn
-            return
-        # pysqlite commits a RELEASE SAVEPOINT unless BEGIN was sent explicitly.
-        # Set per connection: the engine is shared with the output writers.
-        dbapi = conn.connection.dbapi_connection
-        assert dbapi is not None
-        previous = dbapi.isolation_level
-        dbapi.isolation_level = None
-        try:
-            with conn.begin():
-                conn.exec_driver_sql("BEGIN")
-                yield conn
-        finally:
-            dbapi.isolation_level = previous
+        if is_mysql_family(engine):
+            # MySQL's default level keeps every scanned row locked, so other users' writes would wait.
+            conn.execution_options(isolation_level="READ COMMITTED")
+        with savepoint_safe_begin(conn):
+            yield conn
 
 
 def _forget_local(
