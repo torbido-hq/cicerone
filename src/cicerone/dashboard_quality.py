@@ -172,7 +172,8 @@ def _metric_at_largest_k(
     served_eval: ServedEvalReport | None, prefix: str
 ) -> tuple[str | None, float | None]:
     metrics = served_eval.metrics if served_eval else {}
-    cutoffs = {int(name.rpartition("@")[2]): name for name in metrics if name.startswith(f"{prefix}@")}
+    parts = {name: name.partition("@") for name in metrics}
+    cutoffs = {int(k): name for name, (stem, _, k) in parts.items() if stem == prefix and k.isdecimal()}
     if not cutoffs:
         return None, None
     name = cutoffs[max(cutoffs)]
