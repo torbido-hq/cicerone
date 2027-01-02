@@ -52,6 +52,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   unknown-id event drops.
 - Quality splits production replay into ranking vs catalog metrics, shows
   run-over-run deltas from job manifests, and warns when rank CTR rises.
+- The Quality history table names the cutoff behind each NDCG and coverage
+  value.
 - Production replay adds RecTools IntraListDiversity from configured
   `[[item_features]]` (including when the later-event window is empty) and
   Serendipity when prior interactions exist.

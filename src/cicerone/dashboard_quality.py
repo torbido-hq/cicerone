@@ -34,7 +34,7 @@ from cicerone.io.base import ManifestReader
 from cicerone.io.recommendation_schema import ITEM_COLUMN, SOURCE_COLUMN, USER_COLUMN, VARIANT_COLUMN
 from cicerone.track.normalize import recommendation_rows
 from cicerone.track.store import TrackStore, open_track_store
-from cicerone.track.store_common import lookback_since
+from cicerone.track.store_common import iso_utc, lookback_since
 
 logger = logging.getLogger(__name__)
 _CATALOG_PREFIXES = ("CatalogCoverage", "MeanInvUserFreq", "AvgRecPopularity")
@@ -63,8 +63,12 @@ class EvalReport:
     served_eval: ServedEvalReport | None = None
 
     @property
+    def served_at(self) -> str | None:
+        return iso_utc(self.served_eval.generated_at) if self.served_eval else None
+
+    @property
     def stamp(self) -> str | None:
-        return self.generated_at or (self.served_eval and self.served_eval.generated_at) or None
+        return self.generated_at or self.served_at
 
     @property
     def ctr(self) -> float | None:
@@ -76,10 +80,9 @@ class EvalReport:
 
 
 def _parse_report(raw: Mapping[str, Any]) -> EvalReport:
-    stamp = raw.get("generated_at")
     return EvalReport(
-        # A manifest table made by hand can hold a datetime, which can't be compared with the stored text.
-        generated_at=stamp if isinstance(stamp, str) and stamp else None,
+        # A manifest table made by hand can hold a datetime.
+        generated_at=iso_utc(raw.get("generated_at")),
         track_eval=_parse_section(_TRACK_EVAL, raw.get("track_eval")),
         served_eval=_parse_section(_SERVED_EVAL, raw.get("served_eval")),
     )
@@ -190,12 +193,16 @@ def _scored_runs(history: list[dict[str, Any]]) -> list[EvalReport]:
 
 
 def _history_row(run: EvalReport) -> dict[str, Any]:
+    ndcg_name, ndcg = _metric_at_largest_k(run.served_eval, "NDCG")
+    coverage_name, coverage = _metric_at_largest_k(run.served_eval, "CatalogCoverage")
     return {
         "generated_at": run.generated_at,
         "ctr": run.ctr,
         "cvr_click": run.cvr_click,
-        "ndcg": _metric_at_largest_k(run.served_eval, "NDCG")[1],
-        "coverage": _metric_at_largest_k(run.served_eval, "CatalogCoverage")[1],
+        "ndcg": ndcg,
+        "ndcg_name": ndcg_name,
+        "coverage": coverage,
+        "coverage_name": coverage_name,
     }
 
 
@@ -217,11 +224,10 @@ def _previous_run(current: EvalReport, history: list[EvalReport]) -> EvalReport 
     """The newest run before ``current``, which is usually in ``history`` itself."""
     if current.stamp is None:
         return history[1] if len(history) > 1 else None
-    served_at = current.served_eval.generated_at if current.served_eval else None
     for run in history:
         if run.generated_at and run.generated_at > current.stamp:
             continue
-        if served_at and run.served_eval and run.served_eval.generated_at == served_at:
+        if run.served_at and run.served_at == current.served_at:
             continue
         return run
     return None

@@ -1228,6 +1228,21 @@ def test_quality_page_lists_ranks_in_number_order(tmp_path):
     assert re.findall(r'<th scope="row"[^>]*>(\d+)</th>', page.text) == ["1", "2", "10"]
 
 
+def test_quality_history_names_the_cutoff_of_each_value(tmp_path):
+    runs = [
+        {
+            "status": "success",
+            "generated_at": f"2026-09-0{day}T12:00:00+00:00",
+            "served_eval": _served(metrics),
+        }
+        for day, metrics in ((8, {"NDCG@20": 0.4}), (7, {"NDCG@10": 0.3, "CatalogCoverage@5": 0.5}))
+    ]
+    app = create_app(_settings(tmp_path), _manifest(runs), dashboard_users("alice", "s3cret"))
+    page = TestClient(app).get("/dashboard/quality", auth=("alice", "s3cret")).text
+    for value, name in (("0.4000", "NDCG@20"), ("0.3000", "NDCG@10"), ("0.5000", "CatalogCoverage@5")):
+        assert re.search(rf"{value} <span[^>]*>{name}</span>", page)
+
+
 def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
     from cicerone.dashboard_quality import quality_context
 
@@ -1250,7 +1265,9 @@ def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
             "ctr": 0.2,
             "cvr_click": 0.1,
             "ndcg": 0.2,
+            "ndcg_name": "NDCG@10",
             "coverage": 0.3,
+            "coverage_name": "CatalogCoverage@10",
         }
     ]
 
@@ -1263,15 +1280,22 @@ def test_a_served_section_with_a_nan_metric_is_still_shown(tmp_path):
     assert [row["ndcg"] for row in history["quality_history"]] == [0.2]
 
 
-def test_a_datetime_stamp_from_a_hand_made_manifest_table_is_ignored(tmp_path):
+def test_datetime_stamps_from_a_hand_made_manifest_table_are_compared_with_the_report(tmp_path):
     from cicerone.dashboard_quality import quality_context
 
+    settings = _settings(tmp_path)
+    report = {"generated_at": "2026-09-08T11:59:00+00:00", "track_eval": _track(0.2, 0.1)}
+    TrackStore(settings.output).write_eval(report)
     runs = [
-        {"status": "success", "generated_at": stamp, "track_eval": json.dumps(_track(0.2, 0.1))}
-        for stamp in (pd.Timestamp("2026-09-08"), "2026-09-07T12:00:00+00:00")
+        {"status": "success", "generated_at": pd.Timestamp(stamp), "track_eval": json.dumps(_track(ctr, 0.1))}
+        for stamp, ctr in (("2026-09-08T12:00:00", 0.2), ("2026-09-07T12:00:00", 0.15))
     ]
-    rows = quality_context(_settings(tmp_path), _manifest(runs))["quality_history"]
-    assert [row["generated_at"] for row in rows] == [None, "2026-09-07T12:00:00+00:00"]
+    context = quality_context(settings, _manifest(runs))
+    assert [row["generated_at"] for row in context["quality_history"]] == [
+        "2026-09-08T12:00:00+00:00",
+        "2026-09-07T12:00:00+00:00",
+    ]
+    assert context["quality_deltas"]["ctr"] == "+5.00 pp"
 
 
 def test_rank_curve_orders_ranks_as_numbers():
