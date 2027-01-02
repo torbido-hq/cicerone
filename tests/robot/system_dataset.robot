@@ -32,6 +32,7 @@ Serve Reads Job Output Over HTTP
     Items Should Be Available And In Recommendations File    ${fallback_ids}
     Serve Should Support Category Filter    u1    beer    i1    i2
     Serve Should Support Exclude Unavailable    u1    i3    i4
+    Serve Should Hide Consumed Items    u1    i1    i2
 
 Dashboard HTTP Matches Serve
     [Documentation]    Dashboard status page and per-user lookup mirror what serve returns.

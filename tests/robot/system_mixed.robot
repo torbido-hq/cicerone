@@ -31,6 +31,7 @@ Serve Reads Dataset Output Over HTTP
     Serve Should Fallback For Unknown User
     Serve Should Support Category Filter    u1    beer    i1    i2
     Serve Should Support Exclude Unavailable    u1    i3    i4
+    Serve Should Hide Consumed Items    u1    i1    i2
 
 Dashboard HTTP Matches Dataset Output
     [Documentation]    Dashboard status page and lookup read the same parquet output.

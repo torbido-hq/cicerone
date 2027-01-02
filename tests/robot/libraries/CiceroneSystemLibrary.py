@@ -8,9 +8,11 @@ exercise serve/dashboard exactly like production.
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
-from io import BytesIO
+from contextlib import redirect_stdout
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -49,6 +51,7 @@ from cicerone.artifact import (
     loads_artifact,
 )
 from cicerone.blending import COLD_START_USER_ID
+from cicerone.cli import main
 from cicerone.config import load_settings
 from cicerone.events.updater_merge import INCREMENTAL_SOURCE
 from cicerone.events.worker import EventWorker
@@ -257,7 +260,9 @@ class CiceroneSystemLibrary:
 
     # -- serve assertions ----------------------------------------------------
     def _serve_should_return(self, user_id: str, expected_ids: list[str], generated_at: str) -> None:
-        response = self._serve().get(f"/recommendations/{user_id}", headers=SERVE_HEADERS)
+        response = self._serve().get(
+            f"/recommendations/{user_id}?exclude_consumed=false", headers=SERVE_HEADERS
+        )
         assert response.status_code == 200
         body = response.json()
         assert body["user_id"] == user_id
@@ -286,7 +291,9 @@ class CiceroneSystemLibrary:
 
     def serve_should_support_category_filter(self, user_id: str, category: str, *allowed_ids: str) -> None:
         def served(query: str) -> set[str]:
-            path = f"/recommendations/{user_id}?exclude_unavailable=false&limit=10{query}"
+            path = (
+                f"/recommendations/{user_id}?exclude_consumed=false&exclude_unavailable=false&limit=10{query}"
+            )
             response = self._serve().get(path, headers=SERVE_HEADERS)
             assert response.status_code == 200
             return {row["item_id"] for row in response.json()["items"]}
@@ -300,13 +307,52 @@ class CiceroneSystemLibrary:
 
     def serve_should_support_exclude_unavailable(self, user_id: str, *excluded_ids: str) -> None:
         response = self._serve().get(
-            f"/recommendations/{user_id}?exclude_unavailable=true&limit=10", headers=SERVE_HEADERS
+            f"/recommendations/{user_id}?exclude_consumed=false&exclude_unavailable=true&limit=10",
+            headers=SERVE_HEADERS,
         )
         assert response.status_code == 200
         served_ids = {row["item_id"] for row in response.json()["items"]}
         assert served_ids
         assert served_ids.isdisjoint(excluded_ids)
         assert served_ids <= self._available_item_ids()
+
+    def serve_should_hide_consumed_items(self, user_id: str, *item_ids: str) -> None:
+        serve = self.events_serve or self._serve()
+
+        def served(query: str) -> set[str]:
+            response = serve.get(f"/recommendations/{user_id}{query}", headers=SERVE_HEADERS)
+            assert response.status_code == 200
+            return {row["item_id"] for row in response.json()["items"]}
+
+        assert set(item_ids) <= served("?exclude_consumed=false")
+        assert served("").isdisjoint(item_ids)
+
+    def serve_request(self, method: str, path: str, status: int = 200, **body: Any) -> dict[str, Any]:
+        response = self._serve().request(method, path, headers=SERVE_HEADERS, json=body or None)
+        assert response.status_code == status, response.text
+        return response.json()
+
+    # -- command line ----------------------------------------------------
+    def run_cicerone(self, *args: str) -> str:
+        """Run ``cicerone`` in-process with this suite's config and return what it printed."""
+        printed = StringIO()
+        with patch.dict(os.environ), redirect_stdout(printed):
+            assert main(["--config", str(self.config_path), *args]) == 0
+        return printed.getvalue()
+
+    def _output_rows_for(self, user_id: str) -> list[int]:
+        track = TrackStore(self.settings.output)
+        return [
+            len(self._rec_reader().get_recommendations(user_id, k=10)),
+            sum(row["user_id"] == user_id for row in track.read_rows()),
+            int((track.read_history()["user_id"] == user_id).sum()),
+        ]
+
+    def output_should_hold_rows_for(self, user_id: str) -> None:
+        assert all(self._output_rows_for(user_id))
+
+    def output_should_hold_no_rows_for(self, user_id: str) -> None:
+        assert not any(self._output_rows_for(user_id))
 
     # -- dashboard assertions --------------------------------------------
     def dashboard_should_show_latest_run_summary(self, triggered_by: str) -> None:
@@ -328,7 +374,7 @@ class CiceroneSystemLibrary:
     # -- track / quality -----------------------------------------------------
     def track_impressions_and_click_for_user(self, user_id: str) -> dict[str, Any]:
         serve = self._serve()
-        served = serve.get(f"/recommendations/{user_id}", headers=SERVE_HEADERS)
+        served = serve.get(f"/recommendations/{user_id}?exclude_consumed=false", headers=SERVE_HEADERS)
         assert served.status_code == 200
         body = served.json()
         items = body["items"]
@@ -343,7 +389,7 @@ class CiceroneSystemLibrary:
                 "item_id": str(row["item_id"]),
                 "rank": int(row["rank"]),
                 "occurred_at": occurred,
-                "event_id": f"sys-imp-{row['rank']}",
+                "event_id": f"sys-imp-{user_id}-{row['rank']}",
                 "generated_at": generated_at,
             }
             for row in items
@@ -354,13 +400,13 @@ class CiceroneSystemLibrary:
             "item_id": first_item,
             "rank": int(items[0]["rank"]),
             "occurred_at": f"{RECENT_DAY}T13:05:00Z",
-            "event_id": "sys-clk-1",
+            "event_id": f"sys-clk-{user_id}",
             "generated_at": generated_at,
         }
         tracked = serve.post("/track", headers=SERVE_HEADERS, json={"events": [*impressions, click]})
         assert tracked.status_code == 202
         assert tracked.json()["accepted"] == len(impressions) + 1
-        event_ids = [event["event_id"] for event in impressions] + ["sys-clk-1"]
+        event_ids = [event["event_id"] for event in impressions] + [click["event_id"]]
         return {
             "first_item": first_item,
             "impression_count": len(impressions),
@@ -431,7 +477,9 @@ class CiceroneSystemLibrary:
 
     def _events_serve_get(self, user_id: str) -> dict[str, Any]:
         assert self.events_serve is not None, "Start Serve With Events Runtime first"
-        response = self.events_serve.get(f"/recommendations/{user_id}", headers=SERVE_HEADERS)
+        response = self.events_serve.get(
+            f"/recommendations/{user_id}?exclude_consumed=false", headers=SERVE_HEADERS
+        )
         assert response.status_code == 200
         return response.json()
 
