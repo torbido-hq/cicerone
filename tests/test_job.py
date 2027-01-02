@@ -90,6 +90,7 @@ def test_job_personalizes_integer_user_ids(tmp_path, monkeypatch):
     rows = pd.read_parquet(output_dir / "recommendations.parquet")
     assert set(rows.loc[rows["source"] == "personalized", "user_id"]) == {1, 2, 3}
     assert set(rows["user_id"]) == {1, 2, 3, 9}
+    assert pd.api.types.is_integer_dtype(rows["user_id"])
 
 
 def test_job_run_end_to_end_with_local_dataset_backend(tmp_path, monkeypatch):
