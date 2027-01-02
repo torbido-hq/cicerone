@@ -37,7 +37,7 @@ DEFAULT_CONVERSION_TYPE = "purchase"
 @dataclass(frozen=True)
 class TrackEvalReport:
     overall: SliceMetrics
-    by_rank: dict[str, SliceMetrics] = field(default_factory=dict)
+    by_rank: dict[int, SliceMetrics] = field(default_factory=dict)
     by_source: dict[str, SliceMetrics] = field(default_factory=dict)
     by_variant: dict[str, SliceMetrics] = field(default_factory=dict)
     by_surface: dict[str, SliceMetrics] = field(default_factory=dict)

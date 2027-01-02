@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from functools import partial
+from itertools import pairwise
 from typing import Any, TypeVar
 
 import pandas as pd
@@ -27,7 +27,7 @@ from cicerone.evaluation.context import (
     prefer_history,
 )
 from cicerone.evaluation.served import ServedEvalReport
-from cicerone.evaluation.tracking import conversion_event_types, evaluate_tracking
+from cicerone.evaluation.tracking import TrackEvalReport, conversion_event_types, evaluate_tracking
 from cicerone.events.store import load_recommendations_for_users
 from cicerone.io.base import ManifestReader
 from cicerone.io.recommendation_schema import ITEM_COLUMN, SOURCE_COLUMN, USER_COLUMN, VARIANT_COLUMN
@@ -48,6 +48,7 @@ _DELTA_PREFIXES = {
     "serendipity": "Serendipity",
 }
 _TRACK_REC_COLUMNS = (USER_COLUMN, ITEM_COLUMN, SOURCE_COLUMN, VARIANT_COLUMN, "generated_at")
+_TRACK_EVAL = TypeAdapter(TrackEvalReport)
 _SERVED_EVAL = TypeAdapter(ServedEvalReport)
 T = TypeVar("T")
 
@@ -75,8 +76,7 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
     track_eval = None
     served_eval = None
     if isinstance(report, dict):
-        raw_track = report.get("track_eval")
-        track_eval = raw_track if isinstance(raw_track, dict) else None
+        track_eval = _parse_section(_TRACK_EVAL, report.get("track_eval"))
         served_eval = _parse_section(_SERVED_EVAL, report.get("served_eval"))
     used_live_track = False
     if track_eval is None and settings.track.enabled:
@@ -159,30 +159,6 @@ def _split_replay_metrics(
     return ranking, catalog, diversity
 
 
-def _parse_eval_blob(raw: object) -> dict[str, Any] | None:
-    if isinstance(raw, dict):
-        return raw
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
-def _overall_float(track_eval: dict[str, Any] | None, key: str) -> float | None:
-    if not track_eval:
-        return None
-    overall = track_eval.get("overall")
-    if not isinstance(overall, dict):
-        return None
-    try:
-        return float(overall[key])
-    except (KeyError, TypeError, ValueError):
-        return None
-
-
 def _metric_at_largest_k(
     served_eval: ServedEvalReport | None, prefix: str
 ) -> tuple[str | None, float | None]:
@@ -204,7 +180,7 @@ def _quality_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
         status = run.get("status")
         if status not in (None, "success"):
             continue
-        track_eval = _parse_eval_blob(run.get("track_eval"))
+        track_eval = _parse_section(_TRACK_EVAL, run.get("track_eval"))
         served_eval = _parse_section(_SERVED_EVAL, run.get("served_eval"))
         if track_eval is None and served_eval is None:
             continue
@@ -215,8 +191,8 @@ def _quality_history(history: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "generated_at": run.get("generated_at"),
                 "track_eval": track_eval,
                 "served_eval": served_eval,
-                "ctr": _overall_float(track_eval, "ctr"),
-                "cvr_click": _overall_float(track_eval, "cvr_click"),
+                "ctr": track_eval.overall.ctr if track_eval else None,
+                "cvr_click": track_eval.overall.cvr_click if track_eval else None,
                 "ndcg": ndcg,
                 "ndcg_name": ndcg_name,
                 "coverage": coverage,
@@ -258,7 +234,7 @@ def _previous_run(
 
 
 def _quality_deltas(
-    track_eval: dict[str, Any] | None,
+    track_eval: TrackEvalReport | None,
     served_eval: ServedEvalReport | None,
     history: list[dict[str, Any]],
     *,
@@ -269,7 +245,9 @@ def _quality_deltas(
     # Live metrics are newer than every stored run.
     track_previous = next(iter(history), {}) if track_live else previous
     out: dict[str, str | None] = {
-        rate: _format_delta_rate(_overall_float(track_eval, rate), track_previous.get(rate))
+        rate: _format_delta_rate(
+            getattr(track_eval.overall, rate) if track_eval else None, track_previous.get(rate)
+        )
         for rate in ("ctr", "cvr_click")
     }
     for key, prefix in _DELTA_PREFIXES.items():
@@ -280,36 +258,18 @@ def _quality_deltas(
     return out
 
 
-def _rank_curve_inverted(track_eval: dict[str, Any] | None, min_impressions: int) -> bool:
-    if not track_eval:
-        return False
-    by_rank = track_eval.get("by_rank")
-    if not isinstance(by_rank, dict):
+def _rank_curve_inverted(track_eval: TrackEvalReport | None, min_impressions: int) -> bool:
+    if track_eval is None:
         return False
     floor = min_impressions if min_impressions > 0 else 100
-    points: list[tuple[int, float]] = []
-    for rank, raw in by_rank.items():
-        if not isinstance(raw, dict):
-            continue
-        try:
-            impressions = int(raw.get("n_impressions") or 0)
-            if impressions < floor:
-                continue
-            points.append((int(rank), float(raw["ctr"])))
-        except (TypeError, ValueError, KeyError):
-            continue
-    points.sort()
-    if len(points) < 2:
-        return False
-    return any(left[1] < right[1] for left, right in zip(points, points[1:], strict=False))
+    points = sorted((rank, row.ctr) for rank, row in track_eval.by_rank.items() if row.n_impressions >= floor)
+    return any(left[1] < right[1] for left, right in pairwise(points))
 
 
-def _no_impressions(track_eval: dict[str, Any] | None) -> bool:
-    if not track_eval:
+def _no_impressions(track_eval: TrackEvalReport | None) -> bool:
+    if track_eval is None:
         return True
-    by_surface = track_eval.get("by_surface")
-    slices = [track_eval.get("overall"), *(by_surface.values() if isinstance(by_surface, dict) else ())]
-    return not any(isinstance(row, dict) and int(row.get("n_impressions") or 0) > 0 for row in slices)
+    return not any(row.n_impressions for row in (track_eval.overall, *track_eval.by_surface.values()))
 
 
 def _recommendations_for_track(settings: Settings, rows: list[dict[str, Any]]) -> pd.DataFrame | None:
@@ -323,7 +283,7 @@ def _recommendations_for_track(settings: Settings, rows: list[dict[str, Any]]) -
     return frame.loc[:, keep]
 
 
-def _live_track_eval(settings: Settings, store: TrackStore) -> dict[str, Any] | None:
+def _live_track_eval(settings: Settings, store: TrackStore) -> TrackEvalReport | None:
     try:
         since = lookback_since(settings.track.attribution_window_hours)
         rows = store.read_rows(since=since)
@@ -380,7 +340,7 @@ def _live_track_eval(settings: Settings, store: TrackStore) -> dict[str, Any] | 
             conversions=conversions,
             recommendations=recs,
             window_hours=settings.track.attribution_window_hours,
-        ).as_dict()
+        )
     except OPTIONAL_EVAL_ERRORS as exc:
         log_caught("Failed to compute live track eval", exc, log=logger)
         return None

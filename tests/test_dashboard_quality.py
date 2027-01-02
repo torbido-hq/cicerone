@@ -23,15 +23,23 @@ def _manifest(history: list[dict]) -> FakeManifest:
     return FakeManifest(history[0] if history else None, history)
 
 
-def _slice(n_impressions: int, n_clicks: int) -> dict[str, float]:
+def _slice_metrics(n_impressions: int, n_clicks: int) -> SliceMetrics:
     return SliceMetrics(
         n_impressions, n_clicks, 0, 0, n_clicks / n_impressions if n_impressions else 0.0, 0.0, 0.0, 1
-    ).as_dict()
+    )
+
+
+def _slice(n_impressions: int, n_clicks: int) -> dict[str, float]:
+    return _slice_metrics(n_impressions, n_clicks).as_dict()
+
+
+def _track_report(ctr: float, cvr_click: float) -> TrackEvalReport:
+    return TrackEvalReport(SliceMetrics(200, 20, 1, 0, ctr, cvr_click, 0.0, 20))
 
 
 def _track(ctr: float, cvr_click: float) -> dict[str, object]:
     """A stored track section with these rates."""
-    return TrackEvalReport(SliceMetrics(200, 20, 1, 0, ctr, cvr_click, 0.0, 20)).as_dict()
+    return _track_report(ctr, cvr_click).as_dict()
 
 
 def _served_report(
@@ -190,7 +198,7 @@ def test_quality_live_label_when_stored_eval_lacks_track_eval(tmp_path):
     context = quality_context(settings)
     assert context["track_live"] is True
     assert context["track_as_of"] is None
-    assert context["track_eval"]["overall"]["n_impressions"] == 1
+    assert context["track_eval"].overall.n_impressions == 1
     app = create_app(settings, FakeManifest(None), dashboard_users("alice", "s3cret"))
     response = TestClient(app).get("/dashboard/quality", auth=("alice", "s3cret"))
     _assert_quality_chrome(response)
@@ -326,7 +334,7 @@ def test_quality_live_eval_conversion_load_error_still_scores(tmp_path, monkeypa
     )
     context = quality_context(settings)
     assert context["empty_track"] is False
-    assert context["track_eval"]["overall"]["n_impressions"] == 1
+    assert context["track_eval"].overall.n_impressions == 1
 
 
 def test_quality_page_shows_stored_served_eval(tmp_path):
@@ -532,8 +540,8 @@ def test_quality_live_eval_with_conversions(tmp_path):
         ]
     )
     context = quality_context(settings)
-    assert context["track_eval"]["overall"]["n_impressions"] == 1
-    assert context["track_eval"]["overall"]["n_conversions_view"] == 1
+    assert context["track_eval"].overall.n_impressions == 1
+    assert context["track_eval"].overall.n_conversions_view == 1
 
 
 def test_quality_live_eval_joins_history_when_current_recs_missing(tmp_path):
@@ -566,7 +574,7 @@ def test_quality_live_eval_joins_history_when_current_recs_missing(tmp_path):
     )
     context = quality_context(settings)
     assert context["empty_track"] is False
-    assert context["track_eval"]["by_source"]["personalized"]["n_impressions"] == 1
+    assert context["track_eval"].by_source["personalized"].n_impressions == 1
 
 
 def test_quality_live_eval_concats_history_with_current_recs(tmp_path):
@@ -602,7 +610,7 @@ def test_quality_live_eval_concats_history_with_current_recs(tmp_path):
     )
     context = quality_context(settings)
     assert context["empty_track"] is False
-    assert context["track_eval"]["by_source"]["personalized"]["n_impressions"] == 1
+    assert context["track_eval"].by_source["personalized"].n_impressions == 1
 
 
 def test_quality_live_eval_loads_recommendations_for_tracked_users(tmp_path, monkeypatch):
@@ -656,7 +664,7 @@ def test_quality_live_eval_loads_recommendations_for_tracked_users(tmp_path, mon
     )
     context = quality_context(settings)
     assert seen["ids"] == ["u1"]
-    assert context["track_eval"]["by_source"]["popular"]["n_impressions"] == 2
+    assert context["track_eval"].by_source["popular"].n_impressions == 2
 
 
 def test_quality_live_eval_history_error_keeps_current_recs(tmp_path, monkeypatch):
@@ -690,7 +698,7 @@ def test_quality_live_eval_history_error_keeps_current_recs(tmp_path, monkeypatc
     )
     context = quality_context(settings)
     assert context["empty_track"] is False
-    assert context["track_eval"]["by_source"]["popular"]["n_impressions"] == 1
+    assert context["track_eval"].by_source["popular"].n_impressions == 1
 
 
 def test_quality_context_no_impressions_malformed_overall(tmp_path):
@@ -796,7 +804,7 @@ def test_quality_deltas_live_track_skips_latest_replay_row():
         "cvr_click": 0.01,
         "served_eval": _served_report({"NDCG@10": 0.3, "CatalogCoverage@10": 0.2}),
     }
-    live_track = _track(0.2, 0.05)
+    live_track = _track_report(0.2, 0.05)
     stored_served = _served_report({"NDCG@10": 0.4, "CatalogCoverage@10": 0.25})
     deltas = _quality_deltas(
         live_track,
@@ -848,7 +856,7 @@ def test_quality_deltas_skip_newer_manifest_when_report_lags():
         ),
     }
     deltas = _quality_deltas(
-        _track(0.2, 0.05),
+        _track_report(0.2, 0.05),
         current_served,
         [newer, matching, previous],
         track_live=False,
@@ -1246,42 +1254,57 @@ def test_rank_curve_inverted_note(tmp_path):
 def test_rank_curve_ignores_sparse_ranks():
     from cicerone.dashboard_quality import _rank_curve_inverted
 
-    track_eval = {
-        "by_rank": {
-            "1": {"n_impressions": 100, "ctr": 0.2},
-            "2": {"n_impressions": 5, "ctr": 0.9},
-        }
-    }
+    track_eval = TrackEvalReport(
+        _slice_metrics(105, 24), by_rank={1: _slice_metrics(100, 20), 2: _slice_metrics(5, 4)}
+    )
     assert _rank_curve_inverted(track_eval, 100) is False
     assert _rank_curve_inverted(track_eval, 1) is True
 
 
-def test_quality_history_parses_json_strings_and_skips_failures():
-    from cicerone.dashboard_quality import _quality_history
+def test_rank_curve_orders_ranks_as_numbers():
+    from cicerone.dashboard_quality import _rank_curve_inverted
 
-    rows = _quality_history(
-        [
-            {
-                "status": "failed",
-                "triggered_by": "cron",
-                "track_eval": {"overall": {"ctr": 0.9}},
-            },
-            {
-                "status": "success",
-                "triggered_by": "cron",
-                "generated_at": "2026-09-08T12:00:00+00:00",
-                "track_eval": '{"overall":{"ctr":0.2,"cvr_click":0.1}}',
-                "served_eval": json.dumps(
-                    _served({"NDCG@5": 0.1, "NDCG@10": 0.2, "CatalogCoverage@10": 0.3})
-                ),
-            },
-        ]
+    by_rank = {10: _slice_metrics(100, 5), 1: _slice_metrics(100, 20), 2: _slice_metrics(100, 10)}
+    assert _rank_curve_inverted(TrackEvalReport(_slice_metrics(300, 35), by_rank=by_rank), 100) is False
+
+
+def test_quality_page_lists_ranks_in_number_order(tmp_path):
+    settings = _settings(tmp_path, track={"enabled": True}, eval={"enabled": True})
+    by_rank = {"1": _slice(100, 20), "10": _slice(100, 5), "2": _slice(100, 10)}
+    TrackStore(settings.output).write_eval({"track_eval": {"overall": _slice(300, 35), "by_rank": by_rank}})
+    page = TestClient(create_app(settings, _manifest([]), dashboard_users("alice", "s3cret"))).get(
+        "/dashboard/quality", auth=("alice", "s3cret")
     )
-    assert len(rows) == 1
-    assert rows[0]["ctr"] == 0.2
-    assert rows[0]["ndcg"] == 0.2
-    assert rows[0]["ndcg_name"] == "NDCG@10"
-    assert rows[0]["coverage"] == 0.3
+    assert re.findall(r'<th scope="row"[^>]*>(\d+)</th>', page.text) == ["1", "2", "10"]
+
+
+def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
+    from cicerone.dashboard_quality import quality_context
+
+    served = _served({"NDCG@5": 0.1, "NDCG@10": 0.2, "CatalogCoverage@10": 0.3})
+    history = [
+        {"status": "failed", "triggered_by": "cron", "track_eval": json.dumps(_track(0.9, 0.0))},
+        {
+            "status": "success",
+            "triggered_by": "cron",
+            "generated_at": "2026-09-08T12:00:00+00:00",
+            "track_eval": json.dumps(_track(0.2, 0.1)),
+            "served_eval": json.dumps(served),
+        },
+        {"status": "success", "triggered_by": "cron", "track_eval": "", "served_eval": None},
+        {"status": "success", "triggered_by": "cron", "track_eval": "{not json"},
+    ]
+    rows = quality_context(_settings(tmp_path), _manifest(history))["quality_history"]
+    shown = ("generated_at", "ctr", "cvr_click", "ndcg", "coverage")
+    assert [{key: row[key] for key in shown} for row in rows] == [
+        {
+            "generated_at": "2026-09-08T12:00:00+00:00",
+            "ctr": 0.2,
+            "cvr_click": 0.1,
+            "ndcg": 0.2,
+            "coverage": 0.3,
+        }
+    ]
 
 
 def test_a_served_section_with_a_nan_metric_is_still_shown():
@@ -1497,7 +1520,7 @@ def test_quality_live_eval_keeps_sources_apart_from_other_surfaces(tmp_path, mon
     _append("elsewhere", generated_at=stamps["popular"], surface="popular", user_id="guest")
     _append("same-item", generated_at=stamps["popular"], surface="popular")
     after = quality_context(settings)["track_eval"]
-    assert before["by_source"]["personalized"]["n_impressions"] == 2
-    assert after["by_surface"].pop("popular")["n_impressions"] == 2
+    assert before.by_source["personalized"].n_impressions == 2
+    assert after.by_surface.pop("popular").n_impressions == 2
     assert after == before
     assert looked_up == [{"u1"}, {"u1"}]

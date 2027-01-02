@@ -162,6 +162,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - DB catalog PUT→GET keeps extra user/item fields and returns structured values as objects, not JSON strings.
 - The input poller retries a change on the next poll when its trigger is
   rejected (run in progress, debounce), instead of dropping it until cron.
+- The Quality page lists ranks in number order, so rank 10 no longer comes
+  before rank 2.
 
 ### Removed
 
