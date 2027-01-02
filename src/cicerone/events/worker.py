@@ -11,7 +11,7 @@ from cicerone.config.constants import (
     DEFAULT_EVENTS_HEARTBEAT_SECONDS,
     DEFAULT_EVENTS_POLL_INTERVAL_SECONDS,
 )
-from cicerone.events.base import ClosableSource, EventSource, NormalizedEvent, has_ephemeral_event_ids
+from cicerone.events.base import EventSource, NormalizedEvent, has_ephemeral_event_ids
 from cicerone.events.buffer import MicroBatchBuffer
 from cicerone.events.errors import (
     EVENT_APPLY_ERRORS,
@@ -215,10 +215,11 @@ class EventWorker:
         return bool(health.connected)
 
     def _close_source(self) -> None:
-        if not isinstance(self._source, ClosableSource):
+        close = getattr(self._source, "close", None)
+        if not callable(close):
             return
         try:
-            self._source.close()
+            close()
         except EVENT_SOURCE_ERRORS:
             logger.exception("Event source close() failed during worker stop")
 

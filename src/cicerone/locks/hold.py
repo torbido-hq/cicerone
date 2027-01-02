@@ -9,7 +9,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
-from cicerone.capability import CapabilityMeta
 from cicerone.config.constants import DEFAULT_LOCK_ACQUIRE_TIMEOUT_SECONDS
 
 
@@ -39,38 +38,21 @@ class LockBackend(Protocol):
         ...
 
 
-# Optional lock capabilities; callers check them with isinstance.
+# Optional: callers check with isinstance.
 @runtime_checkable
-class TryAcquireLock(Protocol, metaclass=CapabilityMeta):
+class GenerationLock(Protocol):
     def try_acquire(self) -> int | None:
         """Hold generation on success, ``None`` when busy."""
         ...
 
-
-@runtime_checkable
-class GenerationLock(Protocol, metaclass=CapabilityMeta):
-    @property
-    def hold_generation(self) -> int: ...
-
-
-@runtime_checkable
-class GenerationReleaseLock(Protocol, metaclass=CapabilityMeta):
     def release_generation(self, generation: int) -> None: ...
 
 
-def _hold_generation(lock: LockBackend) -> int | None:
-    return lock.hold_generation if isinstance(lock, GenerationLock) else None
-
-
 def acquire_once(lock: LockBackend) -> tuple[bool, int | None]:
-    if isinstance(lock, TryAcquireLock):
+    if isinstance(lock, GenerationLock):
         generation = lock.try_acquire()
-        if generation is None:
-            return False, None
-        return True, generation
-    if lock.acquire():
-        return True, _hold_generation(lock)
-    return False, None
+        return generation is not None, generation
+    return lock.acquire(), None
 
 
 def acquire_until(lock: LockBackend) -> tuple[bool, int | None]:
@@ -162,7 +144,7 @@ class WriteFence:
             yield
         finally:
             unbind_writer_generation()
-            if isinstance(self.lock, GenerationReleaseLock) and generation is not None:
+            if isinstance(self.lock, GenerationLock) and generation is not None:
                 self.lock.release_generation(generation)
             else:
                 self.lock.release()
