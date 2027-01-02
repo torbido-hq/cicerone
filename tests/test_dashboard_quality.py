@@ -799,8 +799,7 @@ def test_quality_deltas_live_track_skips_latest_replay_row():
         live_track,
         stored_served,
         [latest, previous],
-        skip_first_track=False,
-        skip_first_replay=True,
+        track_live=True,
     )
     assert deltas["ctr"] == "+10.00 pp"
     assert deltas["cvr_click"] == "+3.00 pp"
@@ -810,8 +809,7 @@ def test_quality_deltas_live_track_skips_latest_replay_row():
         live_track,
         stored_served,
         [latest],
-        skip_first_track=False,
-        skip_first_replay=True,
+        track_live=True,
     )
     assert single["ctr"] == "+10.00 pp"
     assert single["ndcg"] == "—"
@@ -850,8 +848,7 @@ def test_quality_deltas_skip_newer_manifest_when_report_lags():
         _track(0.2, 0.05),
         current_served,
         [newer, matching, previous],
-        skip_first_track=True,
-        skip_first_replay=True,
+        track_live=False,
         current_stamp="2026-09-07T12:00:00+00:00",
     )
     assert deltas["ndcg"] == "+0.1000"
@@ -962,8 +959,7 @@ def test_quality_catalog_delta_requires_matching_cutoff():
             {"served_eval": _served({"NDCG@10": 0.4, "CatalogCoverage@10": 0.3})},
             {"served_eval": _served({"NDCG@5": 0.2, "CatalogCoverage@5": 0.1, "MeanInvUserFreq@5": 1.0})},
         ],
-        skip_first_track=True,
-        skip_first_replay=True,
+        track_live=False,
     )
     assert deltas["ndcg"] == "—"
     assert deltas["coverage"] == "—"
@@ -1305,13 +1301,12 @@ def test_quality_deltas_include_diversity():
         _served({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2}),
         [
             {"served_eval": _served({"IntraListDiversity@10": 0.4, "Serendipity@10": 0.2})},
-            {"served_eval": _served({"IntraListDiversity@10": 0.3, "Serendipity@10": 0.1})},
+            {"served_eval": _served({"IntraListDiversity@10": 0.3, "Serendipity@10": 0.2})},
         ],
-        skip_first_track=True,
-        skip_first_replay=True,
+        track_live=False,
     )
     assert deltas["ild"] == "+0.1000"
-    assert deltas["serendipity"] == "+0.1000"
+    assert deltas["serendipity"] == "0.0000"
     assert deltas["ild_name"] == "IntraListDiversity@10"
     assert deltas["serendipity_name"] == "Serendipity@10"
 
