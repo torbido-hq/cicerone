@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.7] - 2027-01-02
+
+### Fixed
+
+- The job no longer fails, or treats every customer as new, when the input's
+  user or item ids are integers or UUIDs instead of text.
+
 ## [0.8.6] - 2026-11-13
 
 ### Added
