@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from functools import partial
 from typing import Any, TypeVar
 
@@ -32,7 +33,7 @@ from cicerone.io.base import ManifestReader
 from cicerone.io.recommendation_schema import ITEM_COLUMN, SOURCE_COLUMN, USER_COLUMN, VARIANT_COLUMN
 from cicerone.track.normalize import recommendation_rows
 from cicerone.track.store import TrackStore, open_track_store
-from cicerone.track.store_common import lookback_since
+from cicerone.track.store_common import iso_utc, lookback_since
 
 logger = logging.getLogger(__name__)
 _CATALOG_PREFIXES = ("CatalogCoverage", "MeanInvUserFreq", "AvgRecPopularity")
@@ -106,9 +107,9 @@ def quality_context(settings: Settings, reader: ManifestReader | None = None) ->
         )
         recent_runs = _quality_history(history)
         history_single = len(recent_runs) == 1 and settings.output.kind == "dataset"
-    current_stamp = _eval_stamp(report.get("generated_at") if isinstance(report, dict) else None)
+    current_stamp = iso_utc(report.get("generated_at")) if isinstance(report, dict) else None
     if current_stamp is None:
-        current_stamp = _eval_stamp(served_eval.generated_at) if served_eval else None
+        current_stamp = iso_utc(served_eval.generated_at) if served_eval else None
     return {
         "track_enabled": settings.track.enabled,
         "eval_enabled": settings.eval.enabled,
@@ -190,7 +191,8 @@ def _metric_at_largest_k(
     cutoffs = {k: name for name, (stem, _, k) in parts.items() if stem == prefix and k.isdecimal()}
     if not cutoffs:
         return None, None
-    name = cutoffs[max(cutoffs, key=lambda k: (len(k), k))]
+    # Decimal, because int() refuses more than 4300 digits.
+    name = cutoffs[max(cutoffs, key=Decimal)]
     return name, metrics[name]
 
 
@@ -238,24 +240,18 @@ def _format_delta_metric(current: float | None, previous: float | None) -> str:
     return f"{'+' if delta > 0 else ''}{delta:.4f}"
 
 
-def _eval_stamp(value: object) -> str | None:
-    if isinstance(value, str) and value:
-        return value
-    return None
-
-
 def _previous_run(
     history: list[dict[str, Any]], served_eval: ServedEvalReport | None, *, current_stamp: str | None
 ) -> dict[str, Any] | None:
     """The newest run before the current report, which is usually in ``history`` itself."""
     if current_stamp is None:
         return history[1] if len(history) > 1 else None
-    served_at = served_eval.generated_at if served_eval else None
+    served_at = iso_utc(served_eval.generated_at) if served_eval else None
     for row in history:
-        row_stamp = _eval_stamp(row.get("generated_at"))
+        row_stamp = iso_utc(row.get("generated_at"))
         if row_stamp and row_stamp > current_stamp:
             continue
-        if served_at and row["served_eval"] and row["served_eval"].generated_at == served_at:
+        if served_at and row["served_eval"] and iso_utc(row["served_eval"].generated_at) == served_at:
             continue
         return row
     return None
