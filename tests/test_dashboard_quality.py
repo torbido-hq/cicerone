@@ -12,7 +12,7 @@ from support.settings import local_output, make_settings, sqlite_output
 from support.system_spec import dashboard_users
 
 from cicerone.dashboard import ROBOTS_TAG, create_app
-from cicerone.dashboard_quality import EvalReport, _parse_report
+from cicerone.dashboard_quality import EvalReport, _history_row, _parse_report
 from cicerone.evaluation.metrics import SliceMetrics
 from cicerone.evaluation.served import ServedEvalReport
 from cicerone.evaluation.tracking import TrackEvalReport
@@ -1247,8 +1247,7 @@ def test_quality_history_parses_json_strings_and_skips_failures(tmp_path):
 
 def test_a_served_section_with_a_nan_metric_is_still_shown():
     section = json.dumps(_served({"NDCG@10": 0.2, "Serendipity@10": float("nan")}))
-    report = _parse_report({"served_eval": section}).served_eval
-    assert report is not None and report.metrics["NDCG@10"] == 0.2
+    assert _history_row(_parse_report({"served_eval": section}))["ndcg"] == 0.2
 
 
 def test_a_datetime_stamp_from_a_hand_made_manifest_table_is_ignored(tmp_path):
