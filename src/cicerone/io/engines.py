@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import sqlalchemy
@@ -89,6 +90,28 @@ def database_backend_name(database_url: str) -> str:
 
 def is_mysql_family(bind: Engine | Connection) -> bool:
     return bind.dialect.name in ("mysql", "mariadb")
+
+
+@contextmanager
+def savepoint_safe_begin(conn: Connection) -> Iterator[None]:
+    """``conn.begin()`` whose rollback also undoes released savepoints on SQLite."""
+    if conn.dialect.name != "sqlite":
+        with conn.begin():
+            yield
+        return
+    # pysqlite commits a RELEASE SAVEPOINT unless BEGIN was sent explicitly.
+    # Set per connection: the engine is shared with other writers.
+    dbapi = conn.connection.dbapi_connection
+    assert dbapi is not None
+    previous = dbapi.isolation_level
+    dbapi.isolation_level = None
+    try:
+        with conn.begin():
+            # IMMEDIATE: a later upgrade from read to write fails at once when another connection is writing.
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            yield
+    finally:
+        dbapi.isolation_level = previous
 
 
 def store_table(name: str, *columns: Column[Any]) -> Table:

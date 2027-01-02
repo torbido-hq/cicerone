@@ -54,6 +54,7 @@ from cicerone.io.engines import (
     create_db_engine,
     is_mysql_family,
     quote_identifier,
+    savepoint_safe_begin,
     sql_source,
     store_table,
 )
@@ -662,7 +663,7 @@ class DatabaseOutputSink:
         count_sql = text(f"SELECT COUNT(DISTINCT {quoted_user}) FROM {quoted_table}")
         if applied_keys:
             self._create_applied_events_table()
-        with self._engine.begin() as conn:
+        with self._engine.connect() as conn, savepoint_safe_begin(conn):
             self._fence.ensure()
             savepoint = conn.begin_nested()
             try:
@@ -822,7 +823,7 @@ class DatabaseOutputSink:
         table = table_option(self._options, "item_scores_table", DEFAULT_ITEM_SCORES_TABLE)
         df = normalize_item_scores(df)
         logger.info("Writing %d item score rows to database table %r", len(df), table)
-        with self.recommendations_write(), self._engine.begin() as conn:
+        with self.recommendations_write(), self._engine.connect() as conn, savepoint_safe_begin(conn):
             self._fence.ensure()
             missing = _missing_item_scores_columns(conn, table)
             if missing:

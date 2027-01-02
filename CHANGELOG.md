@@ -85,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- On a SQLite output, an incremental write that fails partway keeps the users'
+  old recommendations, and a failed `item_scores` rebuild keeps the old table.
+  The old rows were deleted and not restored.
 - `GET /users/{user_id}` and `GET /items/{item_id}` on a dataset input return
   list fields as lists, nested ones too. They failed with a 500, or came back
   as the bare value when the list held one.

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
+import threading
+import time
 
 import pandas as pd
 import pytest
-from sqlalchemy import BigInteger, Boolean, Connection, Float, Text, create_engine, text
+from sqlalchemy import BigInteger, Boolean, Connection, Float, Text, create_engine, event, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from support.fakes import FakeLock, patch_module_ref, raising
+from support.waits import WAIT_SECONDS
 
 from cicerone.io.db_recommendation_reader import DbRecommendationReader
 from cicerone.io.db_store import DatabaseOutputSink, _manifest_column_type
@@ -679,6 +683,55 @@ def test_sqlite_write_manifest_skips_on_newer_datetime_column(tmp_path):
         conn.execute(text("INSERT INTO recommendation_runs VALUES ('2099-01-01 00:00:00.000000')"))
     sink = DatabaseOutputSink({"database_url": url})
     assert sink.write_manifest({"status": "failed"}, skip_if_newer_than="2026-01-01T00:00:00+00:00") is False
+
+
+def test_sqlite_incremental_write_keeps_old_rows_when_the_insert_fails(tmp_path, monkeypatch):
+    sink = DatabaseOutputSink({"database_url": _sqlite_url(tmp_path)})
+    rows = pd.DataFrame([{"user_id": "u1", "item_id": "old", "rank": 1, "score": 0.9, "source": "latest"}])
+    sink.write_recommendations(rows)
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_sql", raising(OSError("disk full")))
+        with pytest.raises(OSError, match="disk full"):
+            sink.replace_recommendations_for_users(rows.assign(item_id="new"), user_ids=["u1"])
+    with sink._engine.connect() as conn:
+        assert list(conn.execute(text("SELECT item_id FROM recommendations")).scalars()) == ["old"]
+
+
+def test_sqlite_item_scores_wait_for_another_writer(tmp_path):
+    sink = DatabaseOutputSink({"database_url": _sqlite_url(tmp_path)})
+    scores = pd.DataFrame([{"item_id": "i1", "popular_score": 2.0, "latest_score": 1.0, "n_users": 3}])
+    sink.write_item_scores(scores)
+    other = sqlite3.connect(tmp_path / "cicerone.db", isolation_level=None, check_same_thread=False)
+    other.execute("BEGIN IMMEDIATE")
+    asking = threading.Event()
+    event.listen(sink._engine, "before_cursor_execute", lambda *_args: asking.set())
+
+    def release_once_the_write_is_waiting() -> None:
+        assert asking.wait(WAIT_SECONDS)
+        time.sleep(0.2)
+        other.execute("COMMIT")
+
+    thread = threading.Thread(target=release_once_the_write_is_waiting)
+    thread.start()
+    sink.write_item_scores(scores.assign(item_id="i2"))
+    thread.join()
+    other.close()
+    with sink._engine.connect() as conn:
+        assert list(conn.execute(text("SELECT item_id FROM item_scores")).scalars()) == ["i2"]
+
+
+def test_sqlite_item_scores_keep_a_legacy_table_when_the_insert_fails(tmp_path, monkeypatch):
+    sink = DatabaseOutputSink({"database_url": _sqlite_url(tmp_path)})
+    with sink._engine.begin() as conn:
+        conn.execute(text("CREATE TABLE item_scores (item_id TEXT)"))
+        conn.execute(text("INSERT INTO item_scores VALUES ('old')"))
+    monkeypatch.setattr(pd.DataFrame, "to_sql", raising(OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        sink.write_item_scores(
+            pd.DataFrame([{"item_id": "i1", "popular_score": 2.0, "latest_score": 1.0, "n_users": 3}])
+        )
+    with sink._engine.connect() as conn:
+        assert list(conn.execute(text("SELECT item_id FROM item_scores")).scalars()) == ["old"]
 
 
 def test_sqlite_db_sink_fence_rejects_writes(tmp_path):
