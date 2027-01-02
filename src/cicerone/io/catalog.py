@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
 from typing import Any, Protocol
 
+import numpy as np
 import pandas as pd
 
 from cicerone.events.normalize import normalize_event
@@ -107,15 +107,20 @@ def item_row_or_none(frame: pd.DataFrame, item_id: str) -> dict[str, Any] | None
     return jsonable_row(matched.iloc[0].to_dict())
 
 
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, np.ndarray):
+        # Through a Series: a nanosecond datetime array would list as integers.
+        value = pd.Series(value).tolist()
+    if isinstance(value, list):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, np.generic):
+        value = value.item()
+    if is_missing(value):
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else value
+
+
 def jsonable_row(row: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, value in row.items():
-        if hasattr(value, "item") and not isinstance(value, (bytes, bytearray, str)):
-            with suppress(ValueError, AttributeError):
-                value = value.item()
-        if is_missing(value):
-            value = None
-        elif hasattr(value, "isoformat") and not isinstance(value, str):
-            value = value.isoformat()
-        out[str(key)] = value
-    return out
+    return {str(key): _jsonable(value) for key, value in row.items()}
