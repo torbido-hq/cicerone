@@ -207,13 +207,10 @@ def _load_db_recommendations(output: IOSettings, *, user_ids: Collection[str] | 
         if user_ids is None:
             frame = pd.read_sql_query(text(f"SELECT * FROM {quoted_table}"), engine)
         else:
-            ids = sorted({str(user_id) for user_id in user_ids})
-            if not ids:
-                return empty_recommendations_frame()
             stmt = text(
                 f"SELECT * FROM {quoted_table} WHERE {quote_identifier(engine, user_col)} IN :user_ids"
             ).bindparams(bindparam("user_ids", expanding=True))
-            frame = pd.read_sql_query(stmt, engine, params={"user_ids": ids})
+            frame = pd.read_sql_query(stmt, engine, params={"user_ids": list(user_ids)})
     except SQL_READ_ERRORS as exc:
         empty = _empty_frame_from_db_error(exc, table=table)
         if empty is not None:
@@ -237,7 +234,7 @@ def load_recommendations_frame(output: IOSettings) -> pd.DataFrame:
 
 
 def load_recommendations_for_users(output: IOSettings, user_ids: Collection[str]) -> pd.DataFrame:
-    ids = sorted({str(user_id) for user_id in user_ids})
+    ids = sorted(set(user_ids))
     if not ids:
         return empty_recommendations_frame()
 

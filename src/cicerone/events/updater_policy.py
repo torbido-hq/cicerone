@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 import pandas as pd
 
 from cicerone.feature_config import FeatureConfig
-from cicerone.ids import items_id_column
+from cicerone.ids import require_items_id_column
 from cicerone.policy.eligibility import (
     allowed_items_for_cohort,
     group_users_by_cohort,
@@ -55,7 +55,7 @@ def incremental_allowlists(
             blocked: frozenset[str] = frozenset()
             return {user_id: blocked for user_id in ids}
         return open_map
-    catalog = list(items[items_id_column(items)].astype(str))
+    catalog = list(items[require_items_id_column(items)].astype(str))
     users_by_id = index_users_by_id(users)
     if has_user_scoped_eligibility(apply_rules):
         out: dict[str, frozenset[str] | None] = {}

@@ -89,7 +89,7 @@ def _distinct_prior_count(matched: pd.DataFrame) -> int:
         return 0
     if "prior_event_id" in matched.columns:
         return int(matched["prior_event_id"].dropna().astype(str).nunique())
-    return int(len(matched))
+    return len(matched)
 
 
 def distinct_priors_by_user(matched: pd.DataFrame) -> pd.Series:
@@ -109,7 +109,7 @@ def _slice_metrics(
     view_conversions: pd.DataFrame,
     click_conversions: pd.DataFrame,
 ) -> SliceMetrics:
-    n_impressions = int(len(impressions))
+    n_impressions = len(impressions)
     n_clicks = min(_distinct_prior_count(matched_clicks), n_impressions)
     n_view = min(_distinct_prior_count(view_conversions), n_impressions)
     n_click = min(_distinct_prior_count(click_conversions), n_impressions)

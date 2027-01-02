@@ -182,7 +182,7 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
         batch = events_to_dataframe(events)
         weights = self._row_signal_weights(batch)
         # The cold-start list has its own merge in _merge_affected.
-        affected_users = sorted(set(batch[USER_COLUMN].astype(str)) - {COLD_START_USER_ID})
+        affected_users = sorted(set(batch[USER_COLUMN]) - {COLD_START_USER_ID})
         affected_set = set(affected_users) | {COLD_START_USER_ID}
         popular_ranking = self._popular_ranking(batch, weights)
         latest_ranking = self._latest_ranking(batch, weights)
@@ -376,14 +376,7 @@ class IncrementalUpdater(UpdaterUserCache, UpdaterRanking, UpdaterMerge):
             if not existing.empty
             else {}
         )
-        batch_by_user = (
-            {
-                str(user_id): group
-                for user_id, group in batch.groupby(batch[USER_COLUMN].astype(str), sort=False)
-            }
-            if not batch.empty
-            else {}
-        )
+        batch_by_user = {user_id: group for user_id, group in batch.groupby(USER_COLUMN, sort=False)}
         items = self._items_provider() if self._items_provider is not None else None
         users = (
             self._users_provider() if self._users_provider is not None and self._needs_users_frame() else None
