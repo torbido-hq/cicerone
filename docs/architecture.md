@@ -30,7 +30,7 @@ clicks, CTR, and conversion, see [evaluation.md](evaluation.md).
 | `io/manifest_reader.py` | Read-only lookup of job-run manifests for the dashboard (no rectools/lightfm import) |
 | `io/options.py` | Shared `require_option` / `build_s3_client` helpers |
 | `io/replace_users.py` | Shared helpers for user-scoped recommendation replaces |
-| `ids.py` | External user/item id column resolution shared by dataset frames, policy, and recommend paths |
+| `ids.py` | External user/item id helpers shared by dataset frames, policy, and recommend paths |
 | `values.py` | Shared missing-value / list-coercion helpers for policy and content features |
 | `dataset.py` | Raw events/users/items → weighted rectools Dataset (`BuiltDataset`; keeps users+items frames for policy evaluation; caps keep most recent N) |
 | `model/` | `BuiltDataset` → `STRATEGIES` registry → fit / recommend / combine |

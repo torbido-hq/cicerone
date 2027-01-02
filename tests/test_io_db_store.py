@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
-from sqlalchemy import Table, create_engine, text
+from sqlalchemy import Table, create_engine, event, text
 from sqlalchemy.dialects import mysql, postgresql, sqlite
 from sqlalchemy.dialects.mysql import mariadb
 from sqlalchemy.exc import NotSupportedError, OperationalError
@@ -18,6 +18,7 @@ from support.postgres_defaults import resolve_test_database_url
 from cicerone.config import ConfigError
 from cicerone.io.db_store import DatabaseInputSource, DatabaseOutputSink
 from cicerone.io.replace_users import RecommendationSchemaError
+from cicerone.locks import LockLostError, WriteFence
 
 TEST_DATABASE_URL = resolve_test_database_url()
 
@@ -617,6 +618,30 @@ def test_a_concurrently_created_applied_events_table_does_not_fail_the_write(tmp
     monkeypatch.setattr(Table, "create", _create_then_lose_the_race)
     rows = pd.DataFrame([{"user_id": "u1", "item_id": "i1", "rank": 1, "score": 1.0, "source": "popular"}])
     assert sink.replace_recommendations_for_users(rows, user_ids=["u1"], applied_keys=["k1"]) == 1
+    assert sink.applied_event_keys(["k1"]) == {"k1"}
+
+
+def test_mysql_full_write_into_a_missing_table_keeps_the_replay_keys_when_the_fence_is_lost(
+    mysql_track_output,
+) -> None:
+    held = {"ok": True}
+    sink = DatabaseOutputSink(mysql_track_output.options, fence=WriteFence(check=lambda: held["ok"]))
+    rows = pd.DataFrame([{"user_id": "u1", "item_id": "i1", "rank": 1, "score": 1.0, "source": "popular"}])
+    sink.replace_recommendations_for_users(rows, user_ids=["u1"], applied_keys=["k1"])
+    with sink._engine.begin() as conn:
+        conn.execute(text("DROP TABLE recommendations"))
+
+    def _lose_fence(_conn, _cursor, statement, *_rest) -> None:  # type: ignore[no-untyped-def]
+        if statement.startswith("DELETE FROM"):
+            held["ok"] = False
+
+    event.listen(sink._engine, "after_cursor_execute", _lose_fence)
+    try:
+        with pytest.raises(LockLostError):
+            sink.write_recommendations(rows)
+    finally:
+        event.remove(sink._engine, "after_cursor_execute", _lose_fence)
+    assert held["ok"] is False
     assert sink.applied_event_keys(["k1"]) == {"k1"}
 
 

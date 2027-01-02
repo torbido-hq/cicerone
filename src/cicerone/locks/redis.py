@@ -192,10 +192,6 @@ class RedisLock:
             logger.exception("Redis lock is_locked() probe failed")
             raise
 
-    @property
-    def hold_generation(self) -> int:
-        return self._hold_generation
-
     def release(self) -> None:
         self.release_generation(self._hold_generation)
 

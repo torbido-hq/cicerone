@@ -11,7 +11,7 @@ from rectools import Columns
 from cicerone.config.settings import ExplainSettings
 from cicerone.content_fallback import item_feature_tokens
 from cicerone.feature_config import FeatureColumn
-from cicerone.ids import interactions_user_column, items_id_column, user_item_history
+from cicerone.ids import require_items_id_column, user_item_history
 from cicerone.io.recommendation_schema import REASONS_COLUMN, SOURCE_COLUMN
 from cicerone.reasons import (
     BOOST_HITS_COLUMN,
@@ -58,7 +58,7 @@ def _item_token_index(
 ) -> dict[str, dict[str, float]]:
     if items is None or items.empty or not feature_columns:
         return {}
-    id_col = items_id_column(items)
+    id_col = require_items_id_column(items)
     index: dict[str, dict[str, float]] = {}
     for record in items.to_dict(orient="records"):
         item_id = str(record[id_col])
@@ -150,8 +150,7 @@ def attach_reasons(
     scoped = interactions
     if interactions is not None and not interactions.empty and Columns.User in out.columns:
         rec_users = set(out[Columns.User].astype(str))
-        user_col = interactions_user_column(interactions)
-        scoped = interactions.loc[interactions[user_col].astype(str).isin(rec_users)]
+        scoped = interactions.loc[interactions[Columns.User].astype(str).isin(rec_users)]
     history = _user_history(scoped) if want_overlap else {}
     keep_ids: set[str] | None = None
     if want_overlap:
