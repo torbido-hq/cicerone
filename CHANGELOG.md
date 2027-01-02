@@ -85,6 +85,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- On a `db` output, a job no longer fails once the items catalog gains a column:
+  `recommendation_items` is recreated with the new column, so indexes added to
+  it by hand are lost, and on Postgres its grants too.
 - On a SQLite output, an incremental write that fails partway keeps the users'
   old recommendations, and a failed `item_scores` rebuild keeps the old table.
   The old rows were deleted and not restored.

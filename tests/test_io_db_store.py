@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
-from sqlalchemy import Table, create_engine, text
+from sqlalchemy import Table, create_engine, event, inspect, text
 from sqlalchemy.dialects import mysql, postgresql, sqlite
 from sqlalchemy.dialects.mysql import mariadb
 from sqlalchemy.exc import NotSupportedError, OperationalError
@@ -18,6 +19,7 @@ from support.postgres_defaults import resolve_test_database_url
 from cicerone.config import ConfigError
 from cicerone.io.db_store import DatabaseInputSource, DatabaseOutputSink
 from cicerone.io.replace_users import RecommendationSchemaError
+from cicerone.locks import LockLostError, WriteFence
 
 TEST_DATABASE_URL = resolve_test_database_url()
 
@@ -241,6 +243,65 @@ def test_database_output_writes_and_replaces_items_snapshot():
     engine = create_engine(TEST_DATABASE_URL)
     stored = pd.read_sql('SELECT * FROM "recommendation_items"', engine)
     assert list(stored["item_id"]) == ["i2"]
+
+
+def test_items_snapshot_recreates_the_table_when_the_catalog_gains_columns(track_db_output):
+    sink = DatabaseOutputSink(track_db_output.options)
+    table = track_db_output.options["recommendation_items_table"]
+    sink.write_items_snapshot(pd.DataFrame([{"item_id": "i1", "category": "beer"}]))
+    gained = {"Tasting note (EN)": ["new", None], "price": [2.5, 1.0], "published": [True, False]}
+    sink.write_items_snapshot(pd.DataFrame({"item_id": ["i2", "i3"], "category": ["wine", "beer"], **gained}))
+    engine = create_engine(track_db_output.options["database_url"])
+    stored = pd.read_sql(f"SELECT * FROM {table} ORDER BY item_id", engine)
+    engine.dispose()
+    assert list(stored["item_id"]) == ["i2", "i3"]
+    for column, values in gained.items():
+        assert stored[column].tolist() == values
+
+
+def test_items_snapshot_follows_the_database_on_column_name_case(track_db_output, caplog):
+    sink = DatabaseOutputSink(track_db_output.options)
+    sink.write_items_snapshot(pd.DataFrame([{"item_id": "i1", "Price": 3}]))
+    with caplog.at_level("WARNING"):
+        sink.write_items_snapshot(pd.DataFrame([{"item_id": "i2", "price": 4}]))
+    table = track_db_output.options["recommendation_items_table"]
+    with sink._engine.connect() as conn:
+        assert [tuple(row) for row in conn.execute(text(f"SELECT * FROM {table}"))] == [("i2", 4)]
+    recreated = sink._engine.dialect.name == "postgresql"
+    assert ("Recreating table" in caplog.text) is recreated
+
+
+@pytest.mark.parametrize("fence_lost", [False, True])
+def test_mysql_items_snapshot_keeps_the_old_table_until_the_new_one_is_filled(mysql_track_output, fence_lost):
+    held = {"ok": True}
+    sink = DatabaseOutputSink(mysql_track_output.options, fence=WriteFence(check=lambda: held["ok"]))
+    table = mysql_track_output.options["recommendation_items_table"]
+    sink.write_items_snapshot(pd.DataFrame([{"item_id": "old"}]))
+    seen: list[str] = []
+
+    def stored() -> list[str]:
+        with sink._engine.connect() as conn:
+            return list(conn.execute(text(f"SELECT item_id FROM {table}")).scalars())
+
+    def read_while_writing(_conn, _cursor, statement, *_rest) -> None:
+        if statement.startswith("INSERT INTO"):
+            seen.extend(stored())
+            held["ok"] = not fence_lost
+
+    event.listen(sink._engine, "after_cursor_execute", read_while_writing)
+    try:
+        with pytest.raises(LockLostError) if fence_lost else nullcontext():
+            sink.write_items_snapshot(pd.DataFrame([{"item_id": "new", "price": 1}]))
+    finally:
+        event.remove(sink._engine, "after_cursor_execute", read_while_writing)
+    assert seen == ["old"]
+    assert stored() == (["old"] if fence_lost else ["new"])
+    held["ok"] = True
+    sink.write_items_snapshot(pd.DataFrame([{"item_id": "next", "price": 1}]))
+    assert stored() == ["next"]
+    with sink._engine.connect() as conn:
+        assert not inspect(conn).has_table(f"{table}__old")
+        assert not inspect(conn).has_table(f"{table}__new")
 
 
 def test_database_output_writes_and_replaces_item_scores():
