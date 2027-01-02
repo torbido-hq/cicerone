@@ -8,8 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- The job no longer fails, or treats every customer as new, when the input's
-  user or item ids are integers or UUIDs instead of text.
+- The job no longer fails, or treats every customer as new, when user ids are
+  integers.
 
 ## [0.8.6] - 2026-11-13
 
